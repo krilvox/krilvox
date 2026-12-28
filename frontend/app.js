@@ -338,13 +338,18 @@ function latencyMeta(p) {
   return `<span class="row-meta muted">${signalBars(0)}</span>`;
 }
 
+let lastListKey = "";
+
 function renderList() {
   const el = $("#tunnel-list");
   if (!state) return;
   const delBtn = $("#btn-delete");
   if (delBtn) delBtn.disabled = !state.selectedId;
-  const prevScroll = el.scrollTop;
   const profiles = state.profiles || [];
+  const listKey = uiLang + "|" + (state.selectedId || "") + "|" + profiles.map((p) => [p.id, p.name, p.status || "", p.latencyMs || 0, p.subscriptionId || ""].join("~")).join("|");
+  if (listKey === lastListKey) return;
+  lastListKey = listKey;
+  const prevScroll = el.scrollTop;
   if (!profiles.length) {
     el.innerHTML = `<div class="empty-hint">${esc(t("list.empty1"))}<br>${esc(t("list.empty2"))}</div>`;
     return;
@@ -515,14 +520,14 @@ function statsRow(p) {
       <span class="stat-ico"><svg viewBox="0 0 20 20" width="20" height="20" fill="none"><path d="M10 3v13M5 11l5 5 5-5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
       <div class="stat-body">
         <div class="eyebrow">${esc(t("speed.download"))}</div>
-        <div class="stat-value"><b>${esc(fmtMbps(p.rxRateBps))}</b> <span>${esc(t("speed.mbps"))}</span></div>
+        <div class="stat-value"><b id="stat-download">${esc(fmtMbps(p.rxRateBps))}</b> <span>${esc(t("speed.mbps"))}</span></div>
       </div>
     </div>
     <div class="card stat-card">
       <span class="stat-ico"><svg viewBox="0 0 20 20" width="20" height="20" fill="none"><path d="M10 17V4M5 9l5-5 5 5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
       <div class="stat-body">
         <div class="eyebrow">${esc(t("speed.upload"))}</div>
-        <div class="stat-value"><b>${esc(fmtMbps(p.txRateBps))}</b> <span>${esc(t("speed.mbps"))}</span></div>
+        <div class="stat-value"><b id="stat-upload">${esc(fmtMbps(p.txRateBps))}</b> <span>${esc(t("speed.mbps"))}</span></div>
       </div>
     </div>
     <div class="card conn-card">
@@ -565,43 +570,15 @@ function fmtAxis(v) {
   return Number.isInteger(v) ? String(v) : v.toFixed(1);
 }
 
-function drawSpeedChart(p) {
-  const canvas = $("#speed-canvas");
-  const ybox = $("#speed-ylabels");
-  if (!canvas || !canvas.clientWidth || !canvas.clientHeight) return;
-  const dpr = window.devicePixelRatio || 1;
-  const w = canvas.clientWidth || 400, h = canvas.clientHeight || 130;
-  if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
-    canvas.width = Math.round(w * dpr);
-    canvas.height = Math.round(h * dpr);
-  }
-  const ctx = canvas.getContext("2d");
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.clearRect(0, 0, w, h);
+let chartRaf = 0;
+let chartKey = "";
+let chartLast = [];
+let chartYKey = "";
 
-  const hist = (p && p.trafficHistory) || [];
-  let maxData = 10;
-  let useTx = false;
-  for (const pt of hist) {
-    if (pt[0] > maxData) maxData = pt[0];
-    if (pt[1] > maxData) maxData = pt[1];
-  }
-  if (!hist.some((pt) => pt[0] > 0) && hist.some((pt) => pt[1] > 0)) useTx = true;
-  maxData = Math.max(maxData, (p && (useTx ? p.txRateBps : p.rxRateBps)) || 0);
-  const maxMbps = niceMaxMbps(maxData);
-  const unit = t("speed.mbps");
-  if (ybox) {
-    ybox.innerHTML = [1, 0.75, 0.5, 0.25, 0].map((f) => `<span>${esc(fmtAxis(maxMbps * f))} ${esc(unit)}</span>`).join("");
-  }
-
-  const accent = cssVar("--accent") || "#e11d2d";
-  const rgb = cssVar("--accent-rgb") || "225, 29, 45";
-  const grid = cssVar("--chart-grid") || "#1b1d21";
-  const padTop = 8, padBottom = 8, padX = 4;
-  const yFor = (v) => padTop + (1 - Math.min(1, v / (maxMbps * 1e6))) * (h - padTop - padBottom);
+function paintChart(ctx, w, h, vals, maxMbps, style, empty) {
+  const { accent, rgb, grid, padTop, padBottom, padX } = style;
   const baseY = h - padBottom;
-
-  // сетка
+  ctx.clearRect(0, 0, w, h);
   ctx.lineWidth = 1;
   ctx.strokeStyle = grid;
   for (let i = 0; i <= 4; i++) {
@@ -614,20 +591,17 @@ function drawSpeedChart(p) {
     ctx.beginPath(); ctx.moveTo(x, padTop); ctx.lineTo(x, baseY); ctx.stroke();
     ctx.globalAlpha = 1;
   }
-
-  if (!hist.length) {
-    ctx.fillStyle = cssVar("--chart-faint") || "#7b818b";
+  if (empty) {
+    ctx.fillStyle = style.faint;
     ctx.font = "12px 'Segoe UI', Inter, Arial, sans-serif";
     ctx.textAlign = "center";
-    ctx.fillText(t("chart.empty"), w / 2, h / 2);
+    ctx.fillText(style.emptyText, w / 2, h / 2);
     ctx.textAlign = "left";
     return;
   }
-
-  const vals = hist.map((pt) => useTx ? pt[1] : pt[0]);
+  const yFor = (v) => padTop + (1 - Math.min(1, v / (maxMbps * 1e6))) * (h - padTop - padBottom);
   const step = (w - padX * 2) / Math.max(1, vals.length - 1);
   const pts = vals.map((v, i) => ({ x: padX + i * step, y: yFor(v) }));
-
   const trace = () => {
     ctx.moveTo(pts[0].x, pts[0].y);
     for (let i = 1; i < pts.length - 1; i++) {
@@ -638,8 +612,6 @@ function drawSpeedChart(p) {
     const last = pts[pts.length - 1];
     ctx.lineTo(last.x, last.y);
   };
-
-  // заливка
   const grad = ctx.createLinearGradient(0, padTop, 0, baseY);
   grad.addColorStop(0, `rgba(${rgb}, 0.40)`);
   grad.addColorStop(0.55, `rgba(${rgb}, 0.14)`);
@@ -651,8 +623,6 @@ function drawSpeedChart(p) {
   ctx.closePath();
   ctx.fillStyle = grad;
   ctx.fill();
-
-  // линия со свечением
   ctx.save();
   ctx.beginPath();
   trace();
@@ -666,8 +636,94 @@ function drawSpeedChart(p) {
   ctx.restore();
 }
 
+function drawSpeedChart(p) {
+  const canvas = $("#speed-canvas");
+  const ybox = $("#speed-ylabels");
+  if (!canvas || !canvas.clientWidth || !canvas.clientHeight) return;
+  const dpr = window.devicePixelRatio || 1;
+  const w = canvas.clientWidth || 400, h = canvas.clientHeight || 130;
+  if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+    canvas.width = Math.round(w * dpr);
+    canvas.height = Math.round(h * dpr);
+  }
+  const ctx = canvas.getContext("2d");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+  const hist = (p && p.trafficHistory) || [];
+  let maxData = 10;
+  let useTx = false;
+  for (const pt of hist) {
+    if (pt[0] > maxData) maxData = pt[0];
+    if (pt[1] > maxData) maxData = pt[1];
+  }
+  if (!hist.some((pt) => pt[0] > 0) && hist.some((pt) => pt[1] > 0)) useTx = true;
+  maxData = Math.max(maxData, (p && (useTx ? p.txRateBps : p.rxRateBps)) || 0);
+  const maxMbps = niceMaxMbps(maxData);
+  const unit = t("speed.mbps");
+  const yKey = maxMbps + "|" + unit;
+  if (ybox && yKey !== chartYKey) {
+    chartYKey = yKey;
+    ybox.innerHTML = [1, 0.75, 0.5, 0.25, 0].map((f) => `<span>${esc(fmtAxis(maxMbps * f))} ${esc(unit)}</span>`).join("");
+  }
+
+  const style = {
+    accent: cssVar("--accent") || "#e11d2d",
+    rgb: cssVar("--accent-rgb") || "225, 29, 45",
+    grid: cssVar("--chart-grid") || "#1b1d21",
+    faint: cssVar("--chart-faint") || "#7b818b",
+    padTop: 8, padBottom: 8, padX: 4,
+    emptyText: t("chart.empty"),
+  };
+  const vals = hist.map((pt) => useTx ? pt[1] : pt[0]);
+  const same = chartKey === p.id && chartLast.length === vals.length && vals.every((v, i) => Math.abs(v - chartLast[i]) < 1);
+  if (same && !chartRaf) return;
+  if (!vals.length) {
+    if (chartRaf) { cancelAnimationFrame(chartRaf); chartRaf = 0; }
+    paintChart(ctx, w, h, [], maxMbps, style, true);
+    chartKey = p.id; chartLast = [];
+    return;
+  }
+  if (chartRaf) { cancelAnimationFrame(chartRaf); chartRaf = 0; }
+  const canAnimate = chartKey === p.id && chartLast.length === vals.length && vals.length > 1;
+  if (canAnimate) {
+    const from = chartLast.slice();
+    const to = vals.slice();
+    const start = performance.now();
+    const dur = 420;
+    const step = (now) => {
+      const t = Math.min(1, (now - start) / dur);
+      const e = 1 - Math.pow(1 - t, 3);
+      const cur = to.map((v, i) => from[i] + (v - from[i]) * e);
+      if ($("#speed-canvas") === canvas) paintChart(ctx, w, h, cur, maxMbps, style, false);
+      if (t < 1) {
+        chartRaf = requestAnimationFrame(step);
+      } else {
+        chartRaf = 0;
+        chartLast = to;
+        chartKey = p.id;
+      }
+    };
+    chartRaf = requestAnimationFrame(step);
+    return;
+  }
+  paintChart(ctx, w, h, vals, maxMbps, style, false);
+  chartLast = vals;
+  chartKey = p.id;
+}
+
 let lastDetailsId = null;
+let lastDetailsSig = "";
 let uptimeBase = null;
+
+function detailsSignature(p) {
+  return JSON.stringify({
+    id: p.id, name: p.name, status: p.status, engine: p.engine, engineLabel: p.engineLabel,
+    priority: p.priority, summary: p.summary, error: p.error, conflictNotes: p.conflictNotes,
+    warnings: p.warnings, details: p.details, hostMasks: p.hostMasks, effectiveRoutes: p.effectiveRoutes,
+    endpoints: p.endpoints, socksPort: p.socksPort, tunnelName: p.tunnelName, awgVersionHint: p.awgVersionHint,
+    theme: prefs.theme, lang: uiLang,
+  });
+}
 
 function renderDetails() {
   const panel = $("#details-panel");
@@ -675,13 +731,28 @@ function renderDetails() {
   const p = (state.profiles || []).find((x) => x.id === state.selectedId);
   if (!p) {
     lastDetailsId = null;
+    lastDetailsSig = "";
     uptimeBase = null;
     panel.innerHTML = `<div class="empty-card"><div class="empty-hint">${esc(t("details.empty"))}</div></div>`;
     return;
   }
+  uptimeBase = p.status === "connected" ? { sec: p.uptimeSec || 0, at: Date.now() } : null;
+  const sig = detailsSignature(p);
+  if (sig === lastDetailsSig) {
+    // Меняются только трафик/скорость — обновляем значения без пересборки DOM.
+    const dl = $("#stat-download"), ul = $("#stat-upload");
+    if (dl) dl.textContent = fmtMbps(p.rxRateBps);
+    if (ul) ul.textContent = fmtMbps(p.txRateBps);
+    requestAnimationFrame(() => drawSpeedChart(p));
+    return;
+  }
   const prevScroll = p.id === lastDetailsId ? panel.scrollTop : 0;
   lastDetailsId = p.id;
-  uptimeBase = p.status === "connected" ? { sec: p.uptimeSec || 0, at: Date.now() } : null;
+  lastDetailsSig = sig;
+  if (chartRaf) { cancelAnimationFrame(chartRaf); chartRaf = 0; }
+  chartKey = "";
+  chartLast = [];
+  chartYKey = "";
   panel.innerHTML = heroCard(p) + alertsCard(p) + speedCard(p) + statsRow(p) + featuresRow();
   panel.scrollTop = prevScroll;
   requestAnimationFrame(() => drawSpeedChart(p));
@@ -797,6 +868,10 @@ function renderModal(force) {
   const prevBodyScroll = oldBody ? oldBody.scrollTop : 0;
   root.innerHTML = html;
   root.classList.remove("hidden");
+  if (!force) {
+    const m = root.querySelector(".modal");
+    if (m) m.style.animation = "none";
+  }
   const newBody = root.querySelector(".modal-body");
   if (newBody && !force && prevBodyScroll) newBody.scrollTop = prevBodyScroll;
   if (modal.type === "editor") {
