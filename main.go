@@ -14,6 +14,7 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
 
+	"krilvox/internal/embedded"
 	"krilvox/internal/model"
 	"krilvox/internal/profiles"
 	"krilvox/internal/store"
@@ -138,7 +139,7 @@ func main() {
 		}
 	}
 	if hasArg(args, "--version") || hasArg(args, "-V") {
-		fmt.Println("Krilvox 0.2.0 (Go, Wails v3)")
+		fmt.Println("Krilvox 0.3.0 (Go, Wails v3)")
 		return
 	}
 	if hasArg(args, "--selftest") {
@@ -146,6 +147,9 @@ func main() {
 		return
 	}
 	paths := store.Discover()
+	if err := embedded.Extract(paths); err != nil {
+		fmt.Fprintln(os.Stderr, "Krilvox: не удалось распаковать встроенные движки:", err)
+	}
 	sup := supervisor.New(paths)
 	uiSettings := store.New(paths).LoadSettings()
 	winTheme := application.Light

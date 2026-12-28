@@ -31,8 +31,8 @@ Backend in **Go**, interface in **Wails v3** (HTML/CSS/JS in WebView2). WireGuar
 
 ## Quick start
 
-1. Unpack `Krilvox-<version>-win64.zip` into any folder.
-2. Run `Krilvox.exe` — the manifest requests administrator rights (needed for the tunnel service, routes, DNS and firewall).
+1. Download `Krilvox-<version>-win64.exe` — a single file: Xray and wintun are embedded and extracted to `%ProgramData%\Krilvox\engines` on first launch (no unpacking).
+2. Run it — the manifest requests administrator rights (needed for the tunnel service, routes, DNS and firewall).
 3. Add a tunnel:
    - **Add tunnel ▾ → Import from file…** or the folder icon — `.conf` / `.json` / link list;
    - **Add tunnel ▾ → Paste config…** — paste config text or a `vless://…` link;
@@ -115,7 +115,7 @@ go test ./internal/...
 
 ### CI and releases
 
-GitHub Actions (`.github/workflows/release.yml`): tests on every push/PR; on a `v*` tag (or a manual run with a version) it builds `Krilvox-<version>-win64.zip` (Windows x64, full version), `Krilvox-<version>-linux-amd64.tar.gz` and `Krilvox-<version>-macos-{arm64,amd64}.zip` (`.app`), then creates a GitHub Release with `SHA256SUMS.txt`. Xray-core (v26.12.22) and `wintun.dll` are downloaded from the official Xray-core release during the build.
+GitHub Actions (`.github/workflows/release.yml`): tests on every push/PR; on a `v*` tag (or a manual run with a version) it builds `Krilvox-<version>-win64.exe` (Windows x64, single self-contained exe with engines embedded), `Krilvox-<version>-linux-amd64` (raw executable) and `Krilvox-<version>-macos-{arm64,amd64}.dmg`, then creates a GitHub Release with `SHA256SUMS.txt`. Xray-core (v26.12.22) and `wintun.dll` are downloaded from the official Xray-core release during the build and embedded into the binary (`internal/embedded/files`).
 
 ## Files
 

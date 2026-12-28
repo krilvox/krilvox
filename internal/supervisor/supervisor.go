@@ -35,6 +35,7 @@ type Running struct {
 	SocksPort   int
 	Slot        int
 	TunnelName  string
+	StartedAt   time.Time
 }
 
 type appliedRoute struct {
@@ -74,6 +75,9 @@ type Supervisor struct {
 	missingTicks  map[string]int
 	hostRoutes    map[string][]netip.Prefix
 	lastHostCheck time.Time
+
+	latencies        map[string]int
+	lastLatencyProbe time.Time
 
 	appliedTunnelRoutes []appliedRoute
 	appliedBypassRoutes []appliedRoute
@@ -116,6 +120,7 @@ func New(paths store.AppPaths) *Supervisor {
 		errors:         map[string]string{},
 		missingTicks:   map[string]int{},
 		hostRoutes:     map[string][]netip.Prefix{},
+		latencies:      map[string]int{},
 		trafficPrev:    map[string]trafficPrev{},
 		trafficSpeed:   map[string][2]float64{},
 		trafficHistory: map[string][][2]float64{},
@@ -245,7 +250,7 @@ func (s *Supervisor) StartBackground() {
 	}
 	s.state.Wsl = platform.ProbeWSL()
 	s.updateWslHostIP()
-	s.log("info", fmt.Sprintf("Krilvox 0.2.0 запущен (Go): профилей — %d, движок AWG/WG — встроен, Xray — %s",
+	s.log("info", fmt.Sprintf("Krilvox 0.3.0 запущен (Go): профилей — %d, движок AWG/WG — встроен, Xray — %s",
 		len(s.profiles), s.xrayStatus()))
 	s.refreshView()
 	s.refreshStaleSubscriptions()
@@ -350,6 +355,10 @@ func (s *Supervisor) loop() {
 			if time.Since(s.lastSubCheck) >= 10*time.Minute {
 				s.lastSubCheck = time.Now()
 				s.refreshStaleSubscriptions()
+			}
+			if time.Since(s.lastLatencyProbe) >= 45*time.Second {
+				s.lastLatencyProbe = time.Now()
+				s.probeLatencies()
 			}
 		}
 	}
@@ -476,9 +485,16 @@ func (s *Supervisor) refreshView() {
 		eps := p.EndpointStrings()
 		socksPort := 0
 		configPath := ""
+		var uptime int64
 		if r, ok := s.running[id]; ok {
 			socksPort = r.SocksPort
 			configPath = s.paths.RuntimeDir(id)
+			if !r.StartedAt.IsZero() {
+				uptime = int64(time.Since(r.StartedAt).Seconds())
+				if uptime < 0 {
+					uptime = 0
+				}
+			}
 		}
 		var hist [][2]float64
 		if h, ok := s.trafficHistory[id]; ok {
@@ -504,6 +520,7 @@ func (s *Supervisor) refreshView() {
 			TunnelName: profiles.TunnelName(p.Meta.Name, id),
 			Error:      s.errors[id], SocksPort: socksPort, Endpoints: eps, ConfigPath: configPath,
 			RxBytes: rxBytes, TxBytes: txBytes, RxRateBps: rxRate, TxRateBps: txRate,
+			LatencyMs: s.latencies[id], UptimeSec: uptime,
 			TrafficHistory: hist, TrafficUpdated: trafficUpdated,
 			SubscriptionID: p.Meta.SubscriptionID,
 			Details:        profileDetails(p, socksPort),

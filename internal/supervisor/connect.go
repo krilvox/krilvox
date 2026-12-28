@@ -111,6 +111,7 @@ func (s *Supervisor) connectInner(p *profiles.Loaded) error {
 		running = &Running{
 			ProfileID: id, Engine: p.Meta.Engine, Handle: handle, Alias: tunnelName,
 			ExpectedIPs: expected, SystemDNS: p.DNSServers(), Endpoints: endpoints, TunnelName: tunnelName,
+			StartedAt: time.Now(),
 		}
 	case p.Xray != nil:
 		if s.engine.XrayExe == "" {
@@ -150,6 +151,7 @@ func (s *Supervisor) connectInner(p *profiles.Loaded) error {
 			ProfileID: id, Engine: model.EngineXray, Handle: handle, Alias: built.InterfaceName,
 			ExpectedIPs: expected, SystemDNS: built.AdapterDNS(), Endpoints: endpoints,
 			SocksPort: socksPort, Slot: slot, TunnelName: tunnelName,
+			StartedAt: time.Now(),
 		}
 	default:
 		return fmt.Errorf("конфигурация профиля не разобрана")

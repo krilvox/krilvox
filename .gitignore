@@ -5,6 +5,7 @@
 *.zip
 *.tar.gz
 *.syso.bak
+.playwright-mcp/
 
 # прежняя Rust-версия (заморожена, не участвует в сборке)
 /src/

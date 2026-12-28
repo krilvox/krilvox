@@ -8,9 +8,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Версия релиза без префикса v (например 0.1.0)'
+        description: 'Версия релиза без префикса v (например 0.3.0)'
         required: true
-        default: '0.1.0'
+        default: '0.3.0'
 
 permissions:
   contents: read
@@ -52,6 +52,12 @@ jobs:
           Set-Content -NoNewline "$dst/engines/xray/VERSION" $ver
           Copy-Item xray-tmp/wintun.dll "$dst/engines/awg/wintun.dll"
           Set-Content -NoNewline "$dst/engines/awg/VERSION" "${{ env.AWG_VERSION }}"
+          # Движки для встраивания в Krilvox.exe (один файл, без zip)
+          New-Item -ItemType Directory -Force internal/embedded/files/xray, internal/embedded/files/awg | Out-Null
+          Copy-Item xray-tmp/xray.exe, xray-tmp/wintun.dll, xray-tmp/geoip.dat, xray-tmp/geosite.dat, xray-tmp/LICENSE, xray-tmp/LICENSE-Wintun internal/embedded/files/xray/
+          Set-Content -NoNewline internal/embedded/files/xray/VERSION $ver
+          Copy-Item xray-tmp/wintun.dll internal/embedded/files/awg/wintun.dll
+          Set-Content -NoNewline internal/embedded/files/awg/VERSION "${{ env.AWG_VERSION }}"
       - name: Собрать Krilvox.exe
         shell: pwsh
         run: |
@@ -63,18 +69,12 @@ jobs:
         shell: pwsh
         run: |
           $version = "${{ github.ref_type == 'tag' && github.ref_name || inputs.version }}".TrimStart("v")
-          if ([string]::IsNullOrEmpty($version)) { $version = "0.1.0" }
-          Copy-Item README.md dist/Krilvox-win64/README.md
-          Copy-Item packaging/manifest.example.json dist/Krilvox-win64/manifest.example.json
-          Push-Location dist/Krilvox-win64
-          $hash = (Get-FileHash Krilvox.exe -Algorithm SHA256).Hash.ToLower()
-          "$hash  Krilvox.exe" | Set-Content -Encoding ascii SHA256SUMS.txt
-          Pop-Location
-          Compress-Archive -Path dist/Krilvox-win64 -DestinationPath "dist/Krilvox-$version-win64.zip" -Force
+          if ([string]::IsNullOrEmpty($version)) { $version = "0.3.0" }
+          Copy-Item dist/Krilvox-win64/Krilvox.exe "dist/Krilvox-$version-win64.exe" -Force
       - uses: actions/upload-artifact@v4
         with:
           name: windows
-          path: dist/Krilvox-*-win64.zip
+          path: dist/Krilvox-*-win64.exe
 
   linux:
     needs: test
@@ -99,6 +99,9 @@ jobs:
           unzip -q xray.zip -d xray-tmp
           cp xray-tmp/xray xray-tmp/geoip.dat xray-tmp/geosite.dat xray-tmp/LICENSE "$dst/"
           printf '%s' "$XRAY_VERSION" > "$dst/VERSION"
+          mkdir -p internal/embedded/files/xray
+          cp xray-tmp/xray xray-tmp/geoip.dat xray-tmp/geosite.dat xray-tmp/LICENSE internal/embedded/files/xray/
+          printf '%s' "$XRAY_VERSION" > internal/embedded/files/xray/VERSION
       - name: Собрать
         env:
           CGO_ENABLED: '1'
@@ -108,16 +111,13 @@ jobs:
           set -euo pipefail
           VERSION="${{ github.ref_type == 'tag' && github.ref_name || inputs.version }}"
           VERSION="${VERSION#v}"
-          if [ -z "$VERSION" ]; then VERSION="0.1.0"; fi
-          cd dist/Krilvox-linux-amd64
-          cp ../../README.md ../../packaging/manifest.example.json .
-          sha256sum Krilvox > SHA256SUMS.txt
-          cd ..
-          tar czf "Krilvox-${VERSION}-linux-amd64.tar.gz" Krilvox-linux-amd64
+          if [ -z "$VERSION" ]; then VERSION="0.3.0"; fi
+          cp dist/Krilvox-linux-amd64/Krilvox "dist/Krilvox-${VERSION}-linux-amd64"
+          chmod +x "dist/Krilvox-${VERSION}-linux-amd64"
       - uses: actions/upload-artifact@v4
         with:
           name: linux
-          path: dist/Krilvox-*-linux-amd64.tar.gz
+          path: dist/Krilvox-*-linux-amd64
 
   macos:
     needs: test
@@ -134,7 +134,7 @@ jobs:
           set -euo pipefail
           VERSION="${{ github.ref_type == 'tag' && github.ref_name || inputs.version }}"
           VERSION="${VERSION#v}"
-          if [ -z "$VERSION" ]; then VERSION="0.1.0"; fi
+          if [ -z "$VERSION" ]; then VERSION="0.3.0"; fi
 
           mkdir -p build/icon.iconset
           mk() { sips -z "$1" "$1" assets/krilvox.png --out "build/icon.iconset/$2" >/dev/null; }
@@ -184,12 +184,12 @@ jobs:
           <key>NSHighResolutionCapable</key><true/>
           </dict></plist>
           PLIST
-            ditto -c -k --keepParent "$APP" "build/Krilvox-${VERSION}-macos-${ARCH}.zip"
+            hdiutil create -volname "Krilvox" -srcfolder "$APP" -ov -format UDZO "build/Krilvox-${VERSION}-macos-${ARCH}.dmg"
           done
       - uses: actions/upload-artifact@v4
         with:
           name: macos
-          path: build/Krilvox-*-macos-*.zip
+          path: build/Krilvox-*-macos-*.dmg
 
   release:
     if: github.event_name == 'workflow_dispatch' || github.ref_type == 'tag'
@@ -217,14 +217,14 @@ jobs:
           set -euo pipefail
           VERSION="${{ github.ref_type == 'tag' && github.ref_name || inputs.version }}"
           VERSION="${VERSION#v}"
-          if [ -z "$VERSION" ]; then VERSION="0.1.0"; fi
+          if [ -z "$VERSION" ]; then VERSION="0.3.0"; fi
           TAG="v${VERSION}"
           cat > notes.md <<EOF
           ## Krilvox ${VERSION}
 
-          - **Windows (x64)** — полная версия: WireGuard, AmneziaWG 3.1, Xray, подписки, kill switch, системный трей.
+          - **Windows (x64)** — один файл \`Krilvox-${VERSION}-win64.exe\`: WireGuard, AmneziaWG 3.1, Xray, подписки, kill switch, системный трей. Движки (Xray, wintun) внутри exe — распаковка не нужна, запускайте сразу.
           - **Linux (x64)** — предварительная сборка интерфейса: сетевой слой (туннели, маршруты, kill switch) пока реализован только для Windows.
-          - **macOS (arm64, x64)** — предварительная сборка интерфейса: сетевой слой пока реализован только для Windows.
+          - **macOS (arm64, x64)** — предварительная сборка интерфейса (\`.dmg\`): сетевой слой пока реализован только для Windows.
 
           Контрольные суммы — в \`SHA256SUMS.txt\`.
           EOF

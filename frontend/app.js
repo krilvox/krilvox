@@ -90,13 +90,20 @@ function applyStaticI18n() {
   });
 }
 
+function langFlag(lang) {
+  if (lang === "ru") {
+    return `<svg class="flag-svg" viewBox="0 0 24 16" width="18" height="12" aria-hidden="true"><rect width="24" height="16" fill="#fff"/><rect y="5.33" width="24" height="5.34" fill="#0039a6"/><rect y="10.67" width="24" height="5.33" fill="#d52b1e"/></svg>`;
+  }
+  return `<svg class="flag-svg" viewBox="0 0 24 16" width="18" height="12" aria-hidden="true"><rect width="24" height="16" fill="#012169"/><path d="M0 0l24 16M24 0L0 16" stroke="#fff" stroke-width="3.2"/><path d="M0 0l24 16M24 0L0 16" stroke="#c8102e" stroke-width="1.4"/><path d="M12 0v16M0 8h24" stroke="#fff" stroke-width="5"/><path d="M12 0v16M0 8h24" stroke="#c8102e" stroke-width="3"/></svg>`;
+}
+
 function applyPrefs() {
   uiLang = prefs.language;
   document.documentElement.dataset.theme = prefs.theme;
   document.documentElement.dataset.accent = prefs.accent;
   document.documentElement.lang = prefs.language;
   const langBtn = $("#btn-lang");
-  if (langBtn) langBtn.textContent = prefs.language === "ru" ? "EN" : "RU";
+  if (langBtn) langBtn.innerHTML = langFlag(prefs.language);
   const themeBtn = $("#btn-theme");
   if (themeBtn) themeBtn.innerHTML = themeIcon(prefs.theme);
 }
@@ -277,6 +284,30 @@ function updateEditorHighlight() {
 
 /* ---------- Список туннелей ---------- */
 
+function profileParts(name) {
+  const src = String(name || "");
+  const m = src.match(/^\s*((?:\p{Regional_Indicator}{2}|\p{Extended_Pictographic})(?:[\uFE0E\uFE0F]|\u200D\p{Extended_Pictographic})*)\s*/u);
+  if (m && m[0].trim()) {
+    const label = src.slice(m[0].length).trim();
+    return { icon: m[1], label: label || src.trim() };
+  }
+  return { icon: "", label: src };
+}
+
+function signalBars(n) {
+  return `<svg class="signal" viewBox="0 0 16 14" width="16" height="14" aria-hidden="true">${[4, 7, 10, 13].map((h, i) => `<rect x="${i * 4}" y="${14 - h}" width="2.6" height="${h}" rx="0.8" fill="${i < n ? "currentColor" : "var(--bar-off)"}"/>`).join("")}</svg>`;
+}
+
+function latencyMeta(p) {
+  const ms = p.latencyMs || 0;
+  if (ms > 0) {
+    const cls = ms <= 50 ? "fast" : ms <= 70 ? "mid" : "slow";
+    const bars = ms <= 35 ? 4 : ms <= 55 ? 3 : ms <= 75 ? 2 : 1;
+    return `<span class="row-meta ${cls}"><span class="ping">${ms} ms</span>${signalBars(bars)}</span>`;
+  }
+  return `<span class="row-meta muted">${signalBars(0)}</span>`;
+}
+
 function renderList() {
   const el = $("#tunnel-list");
   if (!state) return;
@@ -288,19 +319,23 @@ function renderList() {
     el.innerHTML = `<div class="empty-hint">${esc(t("list.empty1"))}<br>${esc(t("list.empty2"))}</div>`;
     return;
   }
-  el.innerHTML = profiles.map((p) => `
-    <div class="tunnel-row ${p.id === state.selectedId ? "selected" : ""}" data-action="select" data-value="${esc(p.id)}" title="${esc(p.name)}">
-      <span class="status-icon">${statusIcon(p.status)}</span>
-      <span class="name">${esc(p.name)}</span>
-      ${p.subscriptionId ? `<span class="sub-badge">${esc(t("list.subBadge"))}</span>` : ""}
-    </div>
-  `).join("");
+  el.innerHTML = profiles.map((p) => {
+    const parts = profileParts(p.name);
+    const st = p.status || "disconnected";
+    const dot = st === "connected" || st === "connecting" || st === "error" ? `<i class="row-dot ${esc(st)}"></i>` : "";
+    const icon = parts.icon ? `<span class="flag-emoji">${esc(parts.icon)}</span>` : `<img src="shield.png" alt="" />`;
+    return `<div class="tunnel-row ${p.id === state.selectedId ? "selected" : ""} st-${esc(st)}" data-action="select" data-value="${esc(p.id)}" title="${esc(p.name)}">
+      <span class="row-flag">${icon}${dot}</span>
+      <span class="name">${esc(parts.label)}</span>
+      ${latencyMeta(p)}
+    </div>`;
+  }).join("");
   el.scrollTop = prevScroll;
 }
 
 /* ---------- Панель деталей ---------- */
 
-function cardInterface(p) {
+function cardInterface(p, noActions) {
   const statusCls = p.status === "connected" ? "ok" : p.status === "error" ? "err" : p.status === "connecting" || p.status === "disconnecting" ? "warn" : "muted";
   const d = p.details || {};
   const rows = [];
@@ -347,54 +382,165 @@ function cardInterface(p) {
   } else {
     btn = `<button class="btn primary" data-action="connect" data-value="${esc(p.id)}">${esc(t("common.connect"))}</button>`;
   }
-  const actions = `<div class="actions-row">${btn}<button class="btn" data-action="edit-selected">${esc(t("common.edit"))}</button></div>`;
+  const actions = noActions ? "" : `<div class="actions-row">${btn}<button class="btn" data-action="edit-selected">${esc(t("common.edit"))}</button></div>`;
   return `<div class="group"><div class="group-title">${esc(t("card.interface"))}</div>${rows.join("")}${actions}</div>`;
 }
 
-function cardSpeed(p) {
-  return `<div class="group">
-    <div class="group-title">${esc(t("card.speed"))}</div>
-    <div class="speed-legend">
-      <span class="legend-item"><span class="dot rx"></span><span>${esc(t("speed.rx"))}: <b>${formatBps(p.rxRateBps)}</b> <span class="hint">(${formatBytes(p.rxBytes)})</span></span></span>
-      <span class="legend-item"><span class="dot tx"></span><span>${esc(t("speed.tx"))}: <b>${formatBps(p.txRateBps)}</b> <span class="hint">(${formatBytes(p.txBytes)})</span></span></span>
+function profileServer(p) {
+  const d = p.details || {};
+  if (p.engine === "xray" && d.xray && d.xray.server) return `${d.xray.server}:${d.xray.port || ""}`.replace(/:$/, "");
+  if (d.peer && d.peer.endpoint) return d.peer.endpoint;
+  if (p.endpoints && p.endpoints.length) return p.endpoints[0];
+  return p.summary || "";
+}
+
+function profileHost(p) {
+  const s = profileServer(p);
+  if (!s) return "—";
+  if (s.startsWith("[")) {
+    const i = s.indexOf("]");
+    return i > 0 ? s.slice(0, i + 1) : s;
+  }
+  const i = s.lastIndexOf(":");
+  return i > 0 && s.indexOf(":") === i ? s.slice(0, i) : s;
+}
+
+function heroStatusClass(st) {
+  if (st === "connected") return "ok";
+  if (st === "error") return "err";
+  if (st === "connecting" || st === "disconnecting") return "warn";
+  return "idle";
+}
+
+function heroCard(p) {
+  const st = p.status || "disconnected";
+  const cls = heroStatusClass(st);
+  let btn;
+  if (st === "connected") {
+    btn = `<button class="hero-btn outline" data-action="disconnect" data-value="${esc(p.id)}">${esc(t("common.disconnect"))}</button>`;
+  } else if (st === "connecting" || st === "disconnecting") {
+    btn = `<button class="hero-btn outline" disabled>${esc(st === "connecting" ? t("common.connecting") : t("common.disconnecting"))}</button>`;
+  } else {
+    btn = `<button class="hero-btn primary" data-action="connect" data-value="${esc(p.id)}">${esc(t("common.connect"))}</button>`;
+  }
+  return `<section class="card hero-card">
+    <div class="hero-map" aria-hidden="true"></div>
+    <div class="hero-inner">
+      <div class="hero-badge"><img src="shield.png" alt="" /></div>
+      <div class="hero-info">
+        <div class="hero-status ${cls}">${esc(statusLabel(st).toUpperCase())}</div>
+        <div class="hero-name">${esc(p.name)}</div>
+        <div class="hero-sub">${esc(profileServer(p))}</div>
+        <div class="hero-actions">
+          ${btn}
+          <button class="icon-ghost" data-action="edit-selected" title="${esc(t("common.edit"))}" aria-label="${esc(t("common.edit"))}">
+            <svg viewBox="0 0 20 20" width="16" height="16" fill="none"><path d="M12.6 3.9l3.5 3.5-8.6 8.6-4 .5.5-4 8.6-8.6Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>
+          </button>
+          <button class="icon-ghost" data-action="open-details" title="${esc(t("details.open"))}" aria-label="${esc(t("details.open"))}">
+            <svg viewBox="0 0 20 20" width="16" height="16" fill="none"><circle cx="10" cy="10" r="7" stroke="currentColor" stroke-width="1.6"/><path d="M10 9v4.5M10 6.4v.2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+          </button>
+        </div>
+      </div>
     </div>
-    <canvas id="speed-canvas"></canvas>
+  </section>`;
+}
+
+function alertsCard(p) {
+  const items = [];
+  if (p.error) items.push(`<li class="err">${esc(locBackend(p.error))}</li>`);
+  for (const c of p.conflictNotes || []) items.push(`<li class="warn">${esc(locBackend(c))}</li>`);
+  for (const c of p.warnings || []) items.push(`<li class="warn">${esc(locBackend(c))}</li>`);
+  if (!items.length) return "";
+  return `<div class="alerts">${items.join("")}</div>`;
+}
+
+function speedCard(p) {
+  return `<section class="card speed-card">
+    <div class="card-head">
+      <span class="eyebrow">${esc(t("card.speed"))}</span>
+      <span class="live"><i class="live-dot ${p.status === "connected" ? "on" : ""}"></i>${esc(t("speed.live"))}</span>
+    </div>
+    <div class="speed-body">
+      <div class="speed-y" id="speed-ylabels"></div>
+      <div class="speed-plot"><canvas id="speed-canvas"></canvas></div>
+    </div>
+  </section>`;
+}
+
+function fmtMbps(bps) {
+  const v = Math.max(0, Number(bps) || 0) / 1e6;
+  return v.toFixed(1);
+}
+
+function fmtUptime(sec) {
+  const n = Math.max(0, Math.floor(sec || 0));
+  const p = (x) => String(x).padStart(2, "0");
+  return `${p(Math.floor(n / 3600))}:${p(Math.floor((n % 3600) / 60))}:${p(n % 60)}`;
+}
+
+function statsRow(p) {
+  const proto = p.engineLabel || "";
+  return `<div class="stats-row">
+    <div class="card stat-card">
+      <span class="stat-ico"><svg viewBox="0 0 20 20" width="20" height="20" fill="none"><path d="M10 3v13M5 11l5 5 5-5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+      <div class="stat-body">
+        <div class="eyebrow">${esc(t("speed.download"))}</div>
+        <div class="stat-value"><b>${esc(fmtMbps(p.rxRateBps))}</b> <span>${esc(t("speed.mbps"))}</span></div>
+      </div>
+    </div>
+    <div class="card stat-card">
+      <span class="stat-ico"><svg viewBox="0 0 20 20" width="20" height="20" fill="none"><path d="M10 17V4M5 9l5-5 5 5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+      <div class="stat-body">
+        <div class="eyebrow">${esc(t("speed.upload"))}</div>
+        <div class="stat-value"><b>${esc(fmtMbps(p.txRateBps))}</b> <span>${esc(t("speed.mbps"))}</span></div>
+      </div>
+    </div>
+    <div class="card conn-card">
+      <div class="eyebrow">${esc(t("conn.title"))}</div>
+      <div class="conn-rows">
+        <div class="conn-row"><span>${esc(t("conn.protocol"))}</span><b class="conn-proto"><img src="shield.png" alt="" />${esc(proto)}</b></div>
+        <div class="conn-row"><span>${esc(t("conn.ip"))}</span><b class="mono">${esc(profileHost(p))}</b></div>
+        <div class="conn-row"><span>${esc(t("conn.connected"))}</span><b id="conn-uptime" class="mono">${esc(fmtUptime(p.status === "connected" ? p.uptimeSec : 0))}</b></div>
+      </div>
+    </div>
   </div>`;
 }
 
-function cardPeer(p) {
-  const d = p.details || {};
-  if (p.engine === "xray") {
-    const x = d.xray;
-    if (!x) return "";
-    return `<div class="group"><div class="group-title">${esc(t("card.connection"))}</div>
-      <div class="form-row"><div class="label">${esc(t("field.server"))}</div><div class="value mono">${esc(x.server)}:${esc(x.port)}</div></div>
-      <div class="form-row"><div class="label">${esc(t("field.protocol"))}</div><div class="value">${esc(x.protocol || "—")}</div></div>
-      <div class="form-row"><div class="label">${esc(t("field.transport"))}</div><div class="value">${esc(x.transport || "tcp")}</div></div>
-      <div class="form-row"><div class="label">${esc(t("field.security"))}</div><div class="value">${esc(x.security || "none")}</div></div>
-      ${x.sni ? `<div class="form-row"><div class="label">${esc(t("field.sni"))}</div><div class="value mono">${esc(x.sni)}</div></div>` : ""}
-    </div>`;
-  }
-  const peer = d.peer;
-  if (!peer) return `<div class="group"><div class="group-title">${esc(t("card.peer"))}</div><div class="hint">${esc(t("peer.none"))}</div></div>`;
-  const rows = [];
-  if (peer.publicKey) rows.push(`<div class="form-row"><div class="label">${esc(t("field.publicKey"))}</div><div class="value mono">${esc(peer.publicKey)}</div></div>`);
-  if (peer.endpoint) rows.push(`<div class="form-row"><div class="label">${esc(t("field.endpoint"))}</div><div class="value mono">${esc(peer.endpoint)}</div></div>`);
-  if (peer.allowedIps && peer.allowedIps.length) rows.push(`<div class="form-row"><div class="label">${esc(t("field.allowedIps"))}</div><div class="value mono">${esc(peer.allowedIps.join(", "))}</div></div>`);
-  rows.push(`<div class="form-row"><div class="label">${esc(t("field.presharedKey"))}</div><div class="value">${peer.preshared ? esc(t("peer.presharedSet")) : esc(t("peer.presharedNo"))}</div></div>`);
-  rows.push(`<div class="form-row"><div class="label">${esc(t("field.keepalive"))}</div><div class="value">${peer.keepalive || esc(t("peer.keepaliveOff"))}</div></div>`);
-  return `<div class="group"><div class="group-title">${esc(t("card.peer"))}</div>${rows.join("")}</div>`;
+function featuresRow() {
+  const items = [
+    ["secure", `<path d="M10 2.5l6 2.2v4.6c0 4-2.4 6.7-6 8-3.6-1.3-6-4-6-8V4.7l6-2.2Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M7.3 9.8l1.9 1.9 3.5-3.7" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>`],
+    ["limits", `<path d="M4 14a7 7 0 1 1 12 0" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><path d="M10 11l3.5-4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><circle cx="10" cy="11" r="1.3" fill="currentColor"/>`],
+    ["global", `<circle cx="10" cy="10" r="7" stroke="currentColor" stroke-width="1.6"/><path d="M3 10h14M10 3c2.2 2 3.2 4.3 3.2 7s-1 5-3.2 7c-2.2-2-3.2-4.3-3.2-7s1-5 3.2-7Z" stroke="currentColor" stroke-width="1.4"/>`],
+    ["nologs", `<rect x="4.5" y="8.5" width="11" height="8" rx="1.8" stroke="currentColor" stroke-width="1.6"/><path d="M7 8.5V6.8a3 3 0 0 1 6 0v1.7" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>`],
+  ];
+  return `<div class="features-row">${items.map(([k, ico]) => `<div class="card feature-card">
+    <span class="feature-ico"><svg viewBox="0 0 20 20" width="22" height="22" fill="none">${ico}</svg></span>
+    <div><div class="feature-title">${esc(t("feature." + k))}</div><div class="feature-sub">${esc(t("feature." + k + "Sub"))}</div></div>
+  </div>`).join("")}</div>`;
 }
 
 function cssVar(name) {
   return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 }
 
+function niceMaxMbps(maxBps) {
+  const need = (maxBps / 1e6) * 1.15;
+  for (const step of [10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10000]) {
+    if (need <= step) return step;
+  }
+  return Math.ceil(need / 1000) * 1000;
+}
+
+function fmtAxis(v) {
+  return Number.isInteger(v) ? String(v) : v.toFixed(1);
+}
+
 function drawSpeedChart(p) {
   const canvas = $("#speed-canvas");
+  const ybox = $("#speed-ylabels");
   if (!canvas || !canvas.clientWidth || !canvas.clientHeight) return;
   const dpr = window.devicePixelRatio || 1;
-  const w = canvas.clientWidth || 400, h = canvas.clientHeight || 150;
+  const w = canvas.clientWidth || 400, h = canvas.clientHeight || 130;
   if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
     canvas.width = Math.round(w * dpr);
     canvas.height = Math.round(h * dpr);
@@ -402,59 +548,96 @@ function drawSpeedChart(p) {
   const ctx = canvas.getContext("2d");
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, w, h);
+
   const hist = (p && p.trafficHistory) || [];
-  const max = Math.max(10, ...hist.map((x) => Math.max(x[0], x[1])), (p && p.rxRateBps) || 0, (p && p.txRateBps) || 0);
+  let maxData = 10;
+  let useTx = false;
+  for (const pt of hist) {
+    if (pt[0] > maxData) maxData = pt[0];
+    if (pt[1] > maxData) maxData = pt[1];
+  }
+  if (!hist.some((pt) => pt[0] > 0) && hist.some((pt) => pt[1] > 0)) useTx = true;
+  maxData = Math.max(maxData, (p && (useTx ? p.txRateBps : p.rxRateBps)) || 0);
+  const maxMbps = niceMaxMbps(maxData);
+  const unit = t("speed.mbps");
+  if (ybox) {
+    ybox.innerHTML = [1, 0.75, 0.5, 0.25, 0].map((f) => `<span>${esc(fmtAxis(maxMbps * f))} ${esc(unit)}</span>`).join("");
+  }
+
+  const accent = cssVar("--accent") || "#e11d2d";
+  const rgb = cssVar("--accent-rgb") || "225, 29, 45";
+  const grid = cssVar("--chart-grid") || "#1b1d21";
+  const padTop = 8, padBottom = 8, padX = 4;
+  const yFor = (v) => padTop + (1 - Math.min(1, v / (maxMbps * 1e6))) * (h - padTop - padBottom);
+  const baseY = h - padBottom;
+
   // сетка
-  ctx.strokeStyle = cssVar("--chart-grid") || "#eceef2";
   ctx.lineWidth = 1;
-  for (let i = 1; i <= 3; i++) {
-    const y = Math.round((h * i) / 4) + 0.5;
+  ctx.strokeStyle = grid;
+  for (let i = 0; i <= 4; i++) {
+    const y = Math.round(padTop + ((h - padTop - padBottom) * i) / 4) + 0.5;
     ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke();
   }
+  for (let i = 1; i < 8; i++) {
+    const x = Math.round((w * i) / 8) + 0.5;
+    ctx.globalAlpha = 0.55;
+    ctx.beginPath(); ctx.moveTo(x, padTop); ctx.lineTo(x, baseY); ctx.stroke();
+    ctx.globalAlpha = 1;
+  }
+
   if (!hist.length) {
-    ctx.fillStyle = cssVar("--chart-faint") || "#9ca3af";
-    ctx.font = "12px 'Segoe UI', 'Segoe UI Emoji', 'Apple Color Emoji', 'Noto Color Emoji', sans-serif";
-    ctx.fillText(t("chart.empty"), 12, 22);
+    ctx.fillStyle = cssVar("--chart-faint") || "#7b818b";
+    ctx.font = "12px 'Segoe UI', Inter, Arial, sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText(t("chart.empty"), w / 2, h / 2);
+    ctx.textAlign = "left";
     return;
   }
-  const padX = 6, padY = 8;
-  const step = (w - padX * 2) / 47;
-  const baseY = h - padY;
-  const pointsFor = (idx) => hist.map((pt, i) => ({
-    x: padX + i * step,
-    y: baseY - (pt[idx] / max) * (h - padY * 2),
-  }));
-  const series = [
-    { pts: pointsFor(0), color: cssVar("--accent") || "#dc2626", rgb: cssVar("--accent-rgb") || "220, 38, 38" },
-    { pts: pointsFor(1), color: cssVar("--chart-tx") || "#6b7280", rgb: cssVar("--chart-tx-rgb") || "107, 114, 128" },
-  ];
-  // Заливка-градиент под линией (сначала обе, чтобы не перекрывать линии).
-  for (const sr of series) {
-    const grad = ctx.createLinearGradient(0, padY, 0, baseY);
-    grad.addColorStop(0, `rgba(${sr.rgb}, 0.28)`);
-    grad.addColorStop(0.7, `rgba(${sr.rgb}, 0.08)`);
-    grad.addColorStop(1, `rgba(${sr.rgb}, 0)`);
-    ctx.fillStyle = grad;
-    ctx.beginPath();
-    sr.pts.forEach((pt, i) => { if (i === 0) ctx.moveTo(pt.x, pt.y); else ctx.lineTo(pt.x, pt.y); });
-    ctx.lineTo(sr.pts[sr.pts.length - 1].x, baseY);
-    ctx.lineTo(sr.pts[0].x, baseY);
-    ctx.closePath();
-    ctx.fill();
-  }
-  // Тонкие линии поверх заливки.
-  for (const sr of series) {
-    ctx.strokeStyle = sr.color;
-    ctx.lineWidth = 1.75;
-    ctx.lineJoin = "round";
-    ctx.lineCap = "round";
-    ctx.beginPath();
-    sr.pts.forEach((pt, i) => { if (i === 0) ctx.moveTo(pt.x, pt.y); else ctx.lineTo(pt.x, pt.y); });
-    ctx.stroke();
-  }
+
+  const vals = hist.map((pt) => useTx ? pt[1] : pt[0]);
+  const step = (w - padX * 2) / Math.max(1, vals.length - 1);
+  const pts = vals.map((v, i) => ({ x: padX + i * step, y: yFor(v) }));
+
+  const trace = () => {
+    ctx.moveTo(pts[0].x, pts[0].y);
+    for (let i = 1; i < pts.length - 1; i++) {
+      const xc = (pts[i].x + pts[i + 1].x) / 2;
+      const yc = (pts[i].y + pts[i + 1].y) / 2;
+      ctx.quadraticCurveTo(pts[i].x, pts[i].y, xc, yc);
+    }
+    const last = pts[pts.length - 1];
+    ctx.lineTo(last.x, last.y);
+  };
+
+  // заливка
+  const grad = ctx.createLinearGradient(0, padTop, 0, baseY);
+  grad.addColorStop(0, `rgba(${rgb}, 0.40)`);
+  grad.addColorStop(0.55, `rgba(${rgb}, 0.14)`);
+  grad.addColorStop(1, `rgba(${rgb}, 0)`);
+  ctx.beginPath();
+  trace();
+  ctx.lineTo(pts[pts.length - 1].x, baseY);
+  ctx.lineTo(pts[0].x, baseY);
+  ctx.closePath();
+  ctx.fillStyle = grad;
+  ctx.fill();
+
+  // линия со свечением
+  ctx.save();
+  ctx.beginPath();
+  trace();
+  ctx.strokeStyle = accent;
+  ctx.lineWidth = 2;
+  ctx.lineJoin = "round";
+  ctx.lineCap = "round";
+  ctx.shadowColor = accent;
+  ctx.shadowBlur = 12;
+  ctx.stroke();
+  ctx.restore();
 }
 
 let lastDetailsId = null;
+let uptimeBase = null;
 
 function renderDetails() {
   const panel = $("#details-panel");
@@ -462,12 +645,14 @@ function renderDetails() {
   const p = (state.profiles || []).find((x) => x.id === state.selectedId);
   if (!p) {
     lastDetailsId = null;
-    panel.innerHTML = `<div class="empty-hint" style="padding-top:80px">${esc(t("details.empty"))}</div>`;
+    uptimeBase = null;
+    panel.innerHTML = `<div class="empty-card"><div class="empty-hint">${esc(t("details.empty"))}</div></div>`;
     return;
   }
   const prevScroll = p.id === lastDetailsId ? panel.scrollTop : 0;
   lastDetailsId = p.id;
-  panel.innerHTML = cardInterface(p) + cardSpeed(p) + cardPeer(p);
+  uptimeBase = p.status === "connected" ? { sec: p.uptimeSec || 0, at: Date.now() } : null;
+  panel.innerHTML = heroCard(p) + alertsCard(p) + speedCard(p) + statsRow(p) + featuresRow();
   panel.scrollTop = prevScroll;
   requestAnimationFrame(() => drawSpeedChart(p));
 }
@@ -576,6 +761,7 @@ function renderModal(force) {
     case "engines": html = renderEnginesModal(); break;
     case "settings": html = renderSettingsModal(); break;
     case "confirm": html = renderConfirmModal(); break;
+    case "details": html = renderDetailsModal(); break;
   }
   const oldBody = root.querySelector(".modal-body");
   const prevBodyScroll = oldBody ? oldBody.scrollTop : 0;
@@ -867,6 +1053,37 @@ function renderSettingsModal() {
   return modalShell(t("settings.title"), body, foot, "medium");
 }
 
+function cardPeer(p) {
+  const d = p.details || {};
+  if (p.engine === "xray") {
+    const x = d.xray;
+    if (!x) return "";
+    return `<div class="group"><div class="group-title">${esc(t("card.connection"))}</div>
+      <div class="form-row"><div class="label">${esc(t("field.server"))}</div><div class="value mono">${esc(x.server)}:${esc(x.port)}</div></div>
+      <div class="form-row"><div class="label">${esc(t("field.protocol"))}</div><div class="value">${esc(x.protocol || "—")}</div></div>
+      <div class="form-row"><div class="label">${esc(t("field.transport"))}</div><div class="value">${esc(x.transport || "tcp")}</div></div>
+      <div class="form-row"><div class="label">${esc(t("field.security"))}</div><div class="value">${esc(x.security || "none")}</div></div>
+      ${x.sni ? `<div class="form-row"><div class="label">${esc(t("field.sni"))}</div><div class="value mono">${esc(x.sni)}</div></div>` : ""}
+    </div>`;
+  }
+  const peer = d.peer;
+  if (!peer) return `<div class="group"><div class="group-title">${esc(t("card.peer"))}</div><div class="hint">${esc(t("peer.none"))}</div></div>`;
+  const rows = [];
+  if (peer.publicKey) rows.push(`<div class="form-row"><div class="label">${esc(t("field.publicKey"))}</div><div class="value mono">${esc(peer.publicKey)}</div></div>`);
+  if (peer.endpoint) rows.push(`<div class="form-row"><div class="label">${esc(t("field.endpoint"))}</div><div class="value mono">${esc(peer.endpoint)}</div></div>`);
+  if (peer.allowedIps && peer.allowedIps.length) rows.push(`<div class="form-row"><div class="label">${esc(t("field.allowedIps"))}</div><div class="value mono">${esc(peer.allowedIps.join(", "))}</div></div>`);
+  rows.push(`<div class="form-row"><div class="label">${esc(t("field.presharedKey"))}</div><div class="value">${peer.preshared ? esc(t("peer.presharedSet")) : esc(t("peer.presharedNo"))}</div></div>`);
+  rows.push(`<div class="form-row"><div class="label">${esc(t("field.keepalive"))}</div><div class="value">${peer.keepalive || esc(t("peer.keepaliveOff"))}</div></div>`);
+  return `<div class="group"><div class="group-title">${esc(t("card.peer"))}</div>${rows.join("")}</div>`;
+}
+
+function renderDetailsModal() {
+  const p = state && (state.profiles || []).find((x) => x.id === state.selectedId);
+  if (!p) return "";
+  const body = cardInterface(p, true) + cardPeer(p);
+  return modalShell(p.name, body, `<button class="btn" data-action="modal-close">${esc(t("common.close"))}</button>`, "wide");
+}
+
 function renderConfirmModal() {
   const body = `<div class="confirm-text">${esc(modal.text)}</div>`;
   const foot = `<button class="btn" data-action="modal-close">${esc(t("common.cancel"))}</button><button class="btn danger" data-action="confirm-ok">${esc(modal.okText || t("common.delete"))}</button>`;
@@ -1019,6 +1236,9 @@ async function doAction(action, value, el) {
       break;
     case "open-settings":
       openModal({ type: "settings", form: { killSwitch: !!(state && state.killSwitchSetting), manifestUrl: (state && state.manifestUrl) || "" } });
+      break;
+    case "open-details":
+      openModal({ type: "details" });
       break;
     case "clear-logs":
       call("ClearLogs");
@@ -1322,6 +1542,10 @@ function start() {
   });
   setInterval(() => {
     if (!state) return;
+    if (uptimeBase) {
+      const el = $("#conn-uptime");
+      if (el) el.textContent = fmtUptime(uptimeBase.sec + Math.floor((Date.now() - uptimeBase.at) / 1000));
+    }
     const p = (state.profiles || []).find((x) => x.id === state.selectedId);
     if (p && (p.status === "connected" || p.trafficUpdated)) drawSpeedChart(p);
   }, 1000);

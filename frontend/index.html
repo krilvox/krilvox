@@ -10,53 +10,63 @@
 </head>
 <body>
   <div id="app">
-    <header class="tabs">
-      <div class="brand"><img class="brand-logo" src="logo.png" alt="" /><span class="brand-name">Krilvox</span></div>
-      <button class="tab active" data-tab="tunnels" data-action="tab" data-value="tunnels" data-i18n="tab.tunnels">Туннели</button>
-      <button class="tab" data-tab="logs" data-action="tab" data-value="logs" data-i18n="tab.logs">Журнал</button>
-      <div class="tabs-right">
-        <button class="tab-tool" id="btn-lang" data-action="toggle-lang" data-i18n-title="tip.lang" title="Язык интерфейса">EN</button>
-        <button class="tab-tool" id="btn-theme" data-action="toggle-theme" data-i18n-title="tip.theme" title="Светлая / тёмная тема"></button>
+    <aside class="sidebar">
+      <div class="titlebar-dots" aria-hidden="true"><i class="tl red"></i><i class="tl yellow"></i><i class="tl green"></i></div>
+      <div class="brand-row">
+        <div class="brand"><img class="brand-logo" src="shield.png" alt="" /><span class="brand-name">Krilvox</span></div>
       </div>
-    </header>
 
-    <main class="page">
-      <!-- Вкладка «Туннели» -->
-      <section id="view-tunnels" class="view-tunnels">
-        <div class="tunnels-layout">
-          <aside class="list-card">
-            <div id="tunnel-list" class="tunnel-list"></div>
-          </aside>
-          <section id="details-panel" class="details-panel"></section>
+      <nav class="side-nav">
+        <button class="nav-item tab active" data-tab="tunnels" data-action="tab" data-value="tunnels">
+          <svg class="nav-ico" viewBox="0 0 20 20" fill="none" aria-hidden="true"><rect x="2.5" y="2.5" width="15" height="15" rx="4" stroke="currentColor" stroke-width="1.6"/><circle cx="10" cy="8.6" r="2.1" stroke="currentColor" stroke-width="1.6"/><path d="M6.2 15c.7-2 2.1-3 3.8-3s3.1 1 3.8 3" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+          <span data-i18n="nav.locations">Все локации</span>
+        </button>
+        <button class="nav-item tab" data-tab="logs" data-action="tab" data-value="logs">
+          <svg class="nav-ico" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M4 5.5h12M4 10h12M4 14.5h8" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+          <span data-i18n="tab.logs">Журнал</span>
+        </button>
+      </nav>
+
+      <div class="side-label" data-i18n="nav.locationsLabel">ЛОКАЦИИ ТУННЕЛЕЙ</div>
+      <div id="tunnel-list" class="tunnel-list"></div>
+
+      <div class="side-bottom">
+        <div class="side-tools">
+          <button class="tool-btn" id="btn-lang" data-action="toggle-lang" data-i18n-title="tip.lang" title="Язык интерфейса">EN</button>
+          <button class="tool-btn" id="btn-theme" data-action="toggle-theme" data-i18n-title="tip.theme" title="Светлая / тёмная тема"></button>
+          <button class="tool-btn" id="btn-edit" data-action="edit-selected" data-i18n-title="tip.edit" title="Редактировать туннель">
+            <svg viewBox="0 0 20 20" width="17" height="17" fill="none"><path d="M12.6 3.9l3.5 3.5-8.6 8.6-4 .5.5-4 8.6-8.6Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>
+          </button>
+          <button class="tool-btn" id="btn-import" data-action="import-file" data-i18n-title="tip.import" title="Импорт из файла">
+            <svg viewBox="0 0 20 20" width="17" height="17" fill="none"><path d="M2.5 5.2c0-.6.5-1.1 1.1-1.1h4l1.7 1.8h7.1c.6 0 1.1.5 1.1 1.1v8.3c0 .6-.5 1.1-1.1 1.1H3.6c-.6 0-1.1-.5-1.1-1.1V5.2Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>
+          </button>
+          <button class="tool-btn" id="btn-delete" data-action="delete-selected" data-i18n-title="tip.delete" title="Удалить туннель">
+            <svg viewBox="0 0 20 20" width="17" height="17" fill="none"><path d="M4 6h12M8 6V4.2h4V6M5.6 6l.7 10h7.4l.7-10M8.4 8.8v4.8M11.6 8.8v4.8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+          <button class="tool-btn" data-action="open-settings" data-i18n-title="tip.settings" title="Настройки">
+            <svg viewBox="0 0 20 20" width="17" height="17" fill="none"><circle cx="10" cy="10" r="2.6" stroke="currentColor" stroke-width="1.6"/><path d="M10 2.4v2M10 15.6v2M2.4 10h2M15.6 10h2M4.6 4.6l1.4 1.4M14 14l1.4 1.4M15.4 4.6L14 6M6 14l-1.4 1.4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+          </button>
         </div>
-        <footer class="bottom-bar">
-          <div class="bottom-left">
-            <button class="add-button" data-action="toggle-add-menu">
-              <svg class="ico" viewBox="0 0 20 16" width="20" height="16" aria-hidden="true">
-                <rect class="ico-body" x="1" y="2" width="18" height="12" rx="3" stroke="var(--icon-two)"/>
-                <rect class="ico-top" x="1" y="2" width="18" height="5" rx="2.5"/>
-                <rect class="ico-accent" x="1.5" y="9.5" width="12" height="4" rx="1"/>
-              </svg>
-              <span id="add-label" data-i18n="add.label">Добавить туннель</span>
-              <span class="caret">▾</span>
-            </button>
-            <button class="icon-btn" id="btn-delete" data-action="delete-selected" data-i18n-title="tip.delete" title="Удалить туннель">
-              <svg viewBox="0 0 20 20" width="18" height="18"><path d="M5 5 L15 15 M15 5 L5 15" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
-            </button>
-            <button class="icon-btn" id="btn-import" data-action="import-file" data-i18n-title="tip.import" title="Импорт из файла">
-              <svg viewBox="0 0 20 18" width="20" height="18"><path class="ico-accent ico-accent-stroke" d="M2 4.5 C2 3.7 2.7 3 3.5 3 H7.5 L9.2 4.8 H16.5 C17.3 4.8 18 5.5 18 6.3 V14.5 C18 15.3 17.3 16 16.5 16 H3.5 C2.7 16 2 15.3 2 14.5 Z"/></svg>
-            </button>
-          </div>
-          <button class="btn" id="btn-edit" data-action="edit-selected" data-i18n="btn.edit">Редактировать</button>
-        </footer>
+        <button class="add-button" data-action="toggle-add-menu">
+          <svg class="plus-ico" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+          <span id="add-label" data-i18n="add.label">Добавить локацию</span>
+        </button>
+      </div>
+    </aside>
+
+    <main class="main">
+      <section id="view-tunnels" class="view-tunnels">
+        <div id="details-panel" class="details-panel"></div>
       </section>
 
-      <!-- Вкладка «Журнал» -->
       <section id="view-logs" class="view-logs hidden">
-        <div class="logs-toolbar">
-          <button class="btn" data-action="clear-logs" data-i18n="logs.clear">Очистить</button>
-          <button class="btn" data-action="copy-logs" data-i18n="logs.copy">Копировать</button>
-          <label class="check-label"><input type="checkbox" id="logs-autoscroll" checked /> <span data-i18n="logs.autoscroll">Автопрокрутка</span></label>
+        <div class="logs-head">
+          <div class="eyebrow" data-i18n="tab.logs">Журнал</div>
+          <div class="logs-toolbar">
+            <button class="btn" data-action="clear-logs" data-i18n="logs.clear">Очистить</button>
+            <button class="btn" data-action="copy-logs" data-i18n="logs.copy">Копировать</button>
+            <label class="check-label"><input type="checkbox" id="logs-autoscroll" checked /> <span data-i18n="logs.autoscroll">Автопрокрутка</span></label>
+          </div>
         </div>
         <div id="log-list" class="log-list"></div>
       </section>

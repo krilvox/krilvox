@@ -118,6 +118,8 @@ type ProfileView struct {
 	TxBytes         uint64         `json:"txBytes"`
 	RxRateBps       float64        `json:"rxRateBps"`
 	TxRateBps       float64        `json:"txRateBps"`
+	LatencyMs       int            `json:"latencyMs"`
+	UptimeSec       int64          `json:"uptimeSec"`
 	TrafficHistory  [][2]float64   `json:"trafficHistory"`
 	TrafficUpdated  bool           `json:"trafficUpdated"`
 	SubscriptionID  string         `json:"subscriptionId"`
