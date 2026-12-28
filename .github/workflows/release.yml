@@ -32,6 +32,7 @@ jobs:
 
   windows:
     needs: test
+    if: github.event_name != 'push' || github.ref_type == 'tag'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -77,6 +78,7 @@ jobs:
 
   linux:
     needs: test
+    if: github.event_name != 'push' || github.ref_type == 'tag'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -119,46 +121,21 @@ jobs:
 
   macos:
     needs: test
+    if: github.event_name != 'push' || github.ref_type == 'tag'
     runs-on: macos-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - arch: arm64
-            xray_asset: Xray-macos-arm64-v8a.zip
-          - arch: amd64
-            xray_asset: Xray-macos-64.zip
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
           cache: true
-      - name: Скачать Xray
-        run: |
-          set -euo pipefail
-          dst=build/engines-xray
-          mkdir -p "$dst"
-          curl -fsSL -o xray.zip "https://github.com/XTLS/Xray-core/releases/download/v${XRAY_VERSION}/${{ matrix.xray_asset }}"
-          unzip -q xray.zip -d xray-tmp
-          cp xray-tmp/xray xray-tmp/geoip.dat xray-tmp/geosite.dat xray-tmp/LICENSE "$dst/"
-          printf '%s' "$XRAY_VERSION" > "$dst/VERSION"
-      - name: Собрать
-        env:
-          CGO_ENABLED: '1'
-          GOARCH: ${{ matrix.arch }}
-        run: go build -tags production -ldflags "-s -w" -o build/Krilvox .
-      - name: Собрать Krilvox.app
+      - name: Собрать Krilvox.app (arm64, amd64)
         run: |
           set -euo pipefail
           VERSION="${{ github.ref_type == 'tag' && github.ref_name || inputs.version }}"
           VERSION="${VERSION#v}"
           if [ -z "$VERSION" ]; then VERSION="0.1.0"; fi
-          APP=build/Krilvox.app
-          mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/engines/xray"
-          cp build/Krilvox "$APP/Contents/MacOS/Krilvox"
-          cp build/engines-xray/* "$APP/Contents/Resources/engines/xray/"
-          cp README.md packaging/manifest.example.json "$APP/Contents/Resources/"
+
           mkdir -p build/icon.iconset
           mk() { sips -z "$1" "$1" assets/krilvox.png --out "build/icon.iconset/$2" >/dev/null; }
           mk 16 icon_16x16.png
@@ -171,8 +148,28 @@ jobs:
           mk 512 icon_256x256@2x.png
           mk 512 icon_512x512.png
           mk 512 icon_512x512@2x.png
-          iconutil -c icns build/icon.iconset -o "$APP/Contents/Resources/icon.icns"
-          cat > "$APP/Contents/Info.plist" <<PLIST
+          iconutil -c icns build/icon.iconset -o build/icon.icns
+
+          for pair in "arm64:Xray-macos-arm64-v8a.zip" "amd64:Xray-macos-64.zip"; do
+            ARCH="${pair%%:*}"
+            XRAY_ASSET="${pair#*:}"
+            OUT="build/$ARCH"
+            dst="$OUT/engines-xray"
+            mkdir -p "$dst"
+            curl -fsSL -o "$OUT/xray.zip" "https://github.com/XTLS/Xray-core/releases/download/v${XRAY_VERSION}/${XRAY_ASSET}"
+            unzip -q "$OUT/xray.zip" -d "$OUT/xray-tmp"
+            cp "$OUT/xray-tmp/xray" "$OUT/xray-tmp/geoip.dat" "$OUT/xray-tmp/geosite.dat" "$OUT/xray-tmp/LICENSE" "$dst/"
+            printf '%s' "$XRAY_VERSION" > "$dst/VERSION"
+
+            CGO_ENABLED=1 GOARCH="$ARCH" go build -tags production -ldflags "-s -w" -o "$OUT/Krilvox" .
+
+            APP="$OUT/Krilvox.app"
+            mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/engines/xray"
+            cp "$OUT/Krilvox" "$APP/Contents/MacOS/Krilvox"
+            cp "$dst"/* "$APP/Contents/Resources/engines/xray/"
+            cp build/icon.icns "$APP/Contents/Resources/icon.icns"
+            cp README.md packaging/manifest.example.json "$APP/Contents/Resources/"
+            cat > "$APP/Contents/Info.plist" <<PLIST
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
           <plist version="1.0"><dict>
@@ -187,11 +184,12 @@ jobs:
           <key>NSHighResolutionCapable</key><true/>
           </dict></plist>
           PLIST
-          ditto -c -k --keepParent "$APP" "build/Krilvox-${VERSION}-macos-${{ matrix.arch }}.zip"
+            ditto -c -k --keepParent "$APP" "build/Krilvox-${VERSION}-macos-${ARCH}.zip"
+          done
       - uses: actions/upload-artifact@v4
         with:
-          name: macos-${{ matrix.arch }}
-          path: build/Krilvox-*-macos-${{ matrix.arch }}.zip
+          name: macos
+          path: build/Krilvox-*-macos-*.zip
 
   release:
     if: github.event_name == 'workflow_dispatch' || github.ref_type == 'tag'
@@ -200,6 +198,7 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
