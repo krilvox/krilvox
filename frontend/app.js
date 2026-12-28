@@ -284,14 +284,33 @@ function updateEditorHighlight() {
 
 /* ---------- Список туннелей ---------- */
 
+function riCode(a, b) {
+  return String.fromCharCode(a.codePointAt(0) - 0x1F1E6 + 65, b.codePointAt(0) - 0x1F1E6 + 65).toLowerCase();
+}
+
+function flagImg(code, cls) {
+  return `<img class="${cls || "flag-img"}" src="flags/${code}.svg" alt="" onerror="this.style.display='none'">`;
+}
+
+// Имена могут содержать флаговые эмодзи (🇩🇪): заменяем их на SVG-флаги,
+// потому что в Windows WebView2 они рисуются буквами.
+function renderWithFlags(text) {
+  return esc(text).replace(/([\u{1F1E6}-\u{1F1FF}])([\u{1F1E6}-\u{1F1FF}])/gu, (m, a, b) => flagImg(riCode(a, b), "flag-inline"));
+}
+
 function profileParts(name) {
   const src = String(name || "");
-  const m = src.match(/^\s*((?:\p{Regional_Indicator}{2}|\p{Extended_Pictographic})(?:[\uFE0E\uFE0F]|\u200D\p{Extended_Pictographic})*)\s*/u);
+  const fm = src.match(/^\s*([\u{1F1E6}-\u{1F1FF}])([\u{1F1E6}-\u{1F1FF}])\s*/u);
+  if (fm) {
+    const label = src.slice(fm[0].length).trim();
+    return { flag: riCode(fm[1], fm[2]), icon: "", label: label || src.trim() };
+  }
+  const m = src.match(/^\s*((?:\p{Extended_Pictographic})(?:[\uFE0E\uFE0F]|\u200D\p{Extended_Pictographic})*)\s*/u);
   if (m && m[0].trim()) {
     const label = src.slice(m[0].length).trim();
-    return { icon: m[1], label: label || src.trim() };
+    return { flag: "", icon: m[1], label: label || src.trim() };
   }
-  return { icon: "", label: src };
+  return { flag: "", icon: "", label: src };
 }
 
 function signalBars(n) {
@@ -301,8 +320,8 @@ function signalBars(n) {
 function latencyMeta(p) {
   const ms = p.latencyMs || 0;
   if (ms > 0) {
-    const cls = ms <= 50 ? "fast" : ms <= 70 ? "mid" : "slow";
-    const bars = ms <= 35 ? 4 : ms <= 55 ? 3 : ms <= 75 ? 2 : 1;
+    const cls = ms <= 150 ? "fast" : ms <= 350 ? "mid" : "slow";
+    const bars = ms <= 80 ? 4 : ms <= 150 ? 3 : ms <= 350 ? 2 : 1;
     return `<span class="row-meta ${cls}"><span class="ping">${ms} ms</span>${signalBars(bars)}</span>`;
   }
   return `<span class="row-meta muted">${signalBars(0)}</span>`;
@@ -323,10 +342,10 @@ function renderList() {
     const parts = profileParts(p.name);
     const st = p.status || "disconnected";
     const dot = st === "connected" || st === "connecting" || st === "error" ? `<i class="row-dot ${esc(st)}"></i>` : "";
-    const icon = parts.icon ? `<span class="flag-emoji">${esc(parts.icon)}</span>` : `<img src="shield.png" alt="" />`;
+    const icon = parts.flag ? flagImg(parts.flag) : parts.icon ? `<span class="flag-emoji">${esc(parts.icon)}</span>` : `<img src="shield.png" alt="" />`;
     return `<div class="tunnel-row ${p.id === state.selectedId ? "selected" : ""} st-${esc(st)}" data-action="select" data-value="${esc(p.id)}" title="${esc(p.name)}">
       <span class="row-flag">${icon}${dot}</span>
-      <span class="name">${esc(parts.label)}</span>
+      <span class="name">${renderWithFlags(parts.label)}</span>
       ${latencyMeta(p)}
     </div>`;
   }).join("");
@@ -429,7 +448,7 @@ function heroCard(p) {
       <div class="hero-badge"><img src="shield.png" alt="" /></div>
       <div class="hero-info">
         <div class="hero-status ${cls}">${esc(statusLabel(st).toUpperCase())}</div>
-        <div class="hero-name">${esc(p.name)}</div>
+        <div class="hero-name">${renderWithFlags(p.name)}</div>
         <div class="hero-sub">${esc(profileServer(p))}</div>
         <div class="hero-actions">
           ${btn}
@@ -920,7 +939,7 @@ function renderSubscriptionsModal() {
         : `<button class="btn small primary" data-action="sub-member-connect" data-value="${esc(p.id)}" ${p.status === "connecting" ? "disabled" : ""}>${p.status === "connecting" ? "…" : esc(t("common.connect"))}</button>`;
       return `<div class="member-row ${isSel ? "selected" : ""}">
         <span class="status-icon">${statusIcon(p.status)}</span>
-        <div class="member-info"><div class="member-name">${esc(p.name)}</div><div class="member-ep">${esc(p.summary || "")}</div></div>
+        <div class="member-info"><div class="member-name">${renderWithFlags(p.name)}</div><div class="member-ep">${esc(p.summary || "")}</div></div>
         <button class="btn small" data-action="sub-member-select" data-value="${esc(p.id)}">${esc(t("sub.select"))}</button>
         ${act}
       </div>`;
