@@ -131,7 +131,7 @@ func DownloadFile(url, dest string) error {
 	if err != nil {
 		return err
 	}
-	req.Header.Set("User-Agent", "Krilvox/0.1")
+	req.Header.Set("User-Agent", "Krilvox/0.2")
 	resp, err := httpClient.Do(req)
 	if err != nil {
 		return err

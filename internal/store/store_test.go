@@ -42,11 +42,12 @@ func TestStoreRoundTrip(t *testing.T) {
 	if len(got.RouteOverride) != 1 || got.RouteOverride[0] != "0.0.0.0/0" {
 		t.Fatalf("route override lost: %+v", got.RouteOverride)
 	}
-	settings := Settings{KillSwitch: false, ManifestURL: "https://example.com/m.json", SelectedID: "p-1"}
+	settings := Settings{KillSwitch: false, ManifestURL: "https://example.com/m.json", SelectedID: "p-1",
+		Language: "en", Theme: "dark", Accent: "orange"}
 	if err := st.SaveSettings(settings); err != nil {
 		t.Fatal(err)
 	}
-	if got := st.LoadSettings(); got != settings {
+	if got := st.LoadSettings(); got != NormalizeSettings(settings) {
 		t.Fatalf("settings mismatch: %+v", got)
 	}
 	subs := []SubscriptionMeta{{ID: "s-1", Name: "Sub", URL: "https://example.com/sub", ProfileIDs: []string{"p-1"}, AutoUpdate: true}}
@@ -105,5 +106,20 @@ func TestMigrateLegacyDir(t *testing.T) {
 	}
 	if _, err := os.Stat(legacy); err != nil {
 		t.Fatalf("старый каталог должен остаться нетронутым: %v", err)
+	}
+}
+
+func TestNormalizeSettings(t *testing.T) {
+	def := DefaultSettings()
+	if def.Language != "ru" || def.Theme != "dark" || def.Accent != "red" || !def.KillSwitch {
+		t.Fatalf("defaults: %+v", def)
+	}
+	got := NormalizeSettings(Settings{Language: "en", Theme: "dark", Accent: "blue", KillSwitch: false})
+	if got.Language != "en" || got.Theme != "dark" || got.Accent != "blue" || got.KillSwitch {
+		t.Fatalf("valid values changed: %+v", got)
+	}
+	bad := NormalizeSettings(Settings{Language: "xx", Theme: "neon", Accent: "pink"})
+	if bad.Language != "ru" || bad.Theme != "dark" || bad.Accent != "red" {
+		t.Fatalf("invalid values not reset: %+v", bad)
 	}
 }

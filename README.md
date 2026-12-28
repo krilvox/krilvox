@@ -1,127 +1,138 @@
-# Krilvox
+<p align="center"><img src="assets/branding/logo.png" width="120" alt="Krilvox"></p>
 
-Единый десктопный клиент для Windows 10/11, который запускает **WireGuard**, **AmneziaWG 3.1** и **Xray** из одного exe. Несколько туннелей работают одновременно: маршрутами, метриками, DNS и kill switch управляет один координатор, поэтому движки не конфликтуют друг с другом.
+<h1 align="center">Krilvox</h1>
 
-Приложение написано на **Go** (бэкенд) с интерфейсом на **Wails v3** (HTML/CSS/JS в WebView2). AmneziaWG и WireGuard запускаются встроенным Go-движком `amneziawg-go` — без `tunnel.dll` и внешних служб WireGuard. Xray подключается как отдельный процесс с TUN-инбаундом и локальным SOCKS5.
+<p align="center">WireGuard · AmneziaWG 3.1 · Xray — three engines, one desktop window.</p>
 
-## Возможности
+<p align="center"><b>English</b> · <a href="README.ru.md">Русский</a></p>
 
-- **Три движка в одном окне.** WireGuard и AmneziaWG 3.1 — встроенный Go-движок (`amneziawg-go/v3`) в службе Windows с именем `kr-…` (адаптер Wintun с тем же именем); Xray — внешний `xray.exe` с TUN-инбаундом (Wintun) и локальным SOCKS5 `127.0.0.1:<порт>`.
-- **Полное покрытие устройства**, включая WSL2 в NAT-режиме (WSL идёт через default-маршрут и DNS хоста); проверка WSL — в окне «Kill Switch и WSL».
-- **Импорт WireGuard и AmneziaWG** (`.conf`), JSON Xray и share-ссылок (`vless://`, `vmess://`, `trojan://`, `ss://`); вставка текста в редакторе.
-- **Подписки Xray** (Happ / v2rayN / Clash): base64-список ссылок, открытый список ссылок, Xray JSON (один конфиг, массив конфигов, несколько прокси-аутбаундов в одном конфиге — Happ/Incy), Clash/Mihomo YAML (`proxies:`), base64 от JSON/YAML, локальный файл. Автообновление при запуске и каждые 6 часов, ручное обновление, выбор и подключение сервера внутри подписки. При обновлении сохраняются id, приоритет и overrides; исчезнувшие серверы удаляются; изменившийся подключённый сервер отключается. Запрос подписки уходит с заголовками клиента Happ (`User-Agent`, `x-hwid`, `x-device-os`, `x-ver-os`, `x-device-model`, `x-ver-core`), поэтому панели, которые отдают серверы только Happ-клиентам, работают; `x-hwid` стабильный и хранится в `state\hwid.txt`. Если панель вернула заглушку («Приложение не поддерживается», «Ссылка недействительна», «Максимальное кол-во устройств») — в подписке показывается это сообщение, а не фиктивные серверы. JSON-массив Happ/Incy (по конфигу на сервер) сохраняется целиком — с балансировщиками, fallback и правилами маршрутизации.
-- **AmneziaWG 3.1**: ключи `S3/S4`, `HeaderProtectionKey`, `PacketProtectionKey`, `ContentPaddingAddition`, `RekeyAfterTime`, `RekeyTimeout`, `RejectAfterTime`, `KeepaliveTimeout`, `MaxHandshakeAttempts`, `RandomTrailers`, `DisableCookies`, `I1–I5`.
-- **Единый план маршрутизации**: приоритеты профилей, перекрытие префиксов, основной туннель для DNS, bypass-маршруты к серверам через физический шлюз, kill switch (firewall + удаление физических default-маршрутов), восстановление сети при аварии и после перезапуска. Kill switch активен только при наличии туннеля с полным покрытием; если основной туннель пропал (обрыв, отключение, удаление), блокировка снимается и показывается предупреждение.
-- **Замер трафика и график скорости**: приём/отдача, счётчики, история 48 точек.
-- **Редактор конфигурации** с подсветкой синтаксиса (INI WireGuard/AmneziaWG, JSON Xray, share-ссылки) и живой проверкой разбора; overrides маршрутов, DNS и доменов.
-- **Обновление движка Xray** по манифесту (schema 1, sha256) или из локального ZIP; встроенный AWG/WG обновляется вместе с приложением.
-- **Журнал**, runtime-конфиги в `%ProgramData%\Krilvox\runtime\<id>`, план маршрутов, диагностика движков и WSL.
-- **Чистый выход**: при закрытии (и при следующем старте после сбоя) Krilvox останавливает и удаляет свои службы `kr-*` (и оставшиеся от прежнего имени `td-*`), завершает свои `xray.exe` (плюс Job Object с kill-on-close), удаляет адаптеры `kr-*`/`krx*` (и `td-*`/`tdx*`), маршруты, DNS и правила kill switch. Второй экземпляр приложения не запускается — он просто показывает окно первого.
+![Krilvox preview](assets/branding/preview.png)
 
-## Быстрый старт
+A single Windows 10/11 desktop client that runs **WireGuard**, **AmneziaWG 3.1** and **Xray** from one exe. Multiple tunnels work at the same time: one coordinator manages routes, metrics, DNS and the kill switch so the engines never fight each other.
 
-1. Распакуйте `Krilvox-0.1.0-win64.zip` в любую папку.
-2. Запустите `Krilvox.exe` — манифест запрашивает права администратора (нужны для службы туннеля, маршрутов, DNS и firewall).
-3. Добавьте туннель:
-   - **Добавить туннель ▾ → Импорт из файла…** или значок папки — `.conf` / `.json` / список ссылок;
-   - **Добавить туннель ▾ → Вставить конфиг…** — вставить текст конфига или ссылку `vless://…`;
-   - **Добавить туннель ▾ → Добавить подписку…** — вставить URL подписки.
-4. В списке слева выберите туннель и нажмите **Подключить** (двойной клик по строке тоже переключает соединение, правый клик — операции с профилем).
-5. **Редактировать** — редактор конфигурации с подсветкой; вкладка **Журнал** — лог приложения.
+Backend in **Go**, interface in **Wails v3** (HTML/CSS/JS in WebView2). WireGuard and AmneziaWG run on the built-in Go engine `amneziawg-go` — no `tunnel.dll` and no external WireGuard services. Xray runs as a child process with a TUN inbound and a local SOCKS5.
 
-### Подписки
+## Features
 
-- **Добавить туннель ▾ → Подписки…** показывает все подписки: количество серверов, дату обновления, ошибку.
-- Серверы подписки отображаются списком: **Выбрать**, **Подключить/Отключить**. Они же видны в общем списке слева.
-- **Автообновление** включено по умолчанию: при запуске и раз в 6 часов. Кнопки «Обновить» и «Обновить все» обновляют вручную.
-- При обновлении существующие серверы сохраняют id, приоритет и настройки маршрутов/DNS (обновляется только конфиг), новые добавляются, исчезнувшие удаляются. Если конфиг подключённого сервера изменился, туннель отключается.
-- Поддерживаемые транспорты: `raw`/`tcp`, `ws`, `grpc`, `httpupgrade`, `xhttp`; безопасность `none`, `tls`, `reality`; `flow=xtls-rprx-vision`.
-- Локальный файл со списком ссылок создаёт локальную подписку без автообновления.
+- **Three engines in one window.** WireGuard and AmneziaWG 3.1 run on the built-in Go engine (`amneziawg-go/v3`) inside a Windows service named `kr-…` (Wintun adapter with the same name); Xray is an external `xray.exe` with a TUN inbound (Wintun) and a local SOCKS5 on `127.0.0.1:<port>`.
+- **Routes and conflicts.** A tunnel whose route prefix is already claimed by a running tunnel fails to connect with a clear error; the running tunnel and its routes are left untouched (no silent override by priority).
+- **Host-mask split tunneling.** A profile can carry `Host masks` such as `*.example.com, example.org`: their addresses are resolved via DNS and only those IPs are routed through the tunnel (plus an explicit route override if set). Addresses are refreshed every 30 s; updates that conflict with another tunnel are rejected with a warning.
+- **Interface languages and themes.** Russian and English UI, light and dark themes, five accent colors (red, blue, green, purple, orange); language and appearance are stored in `settings.json` and applied live. Emoji picker in the profile editor and emoji fallback fonts across the UI.
+- **Full-device coverage**, including WSL2 in NAT mode (WSL uses the host default route and DNS); WSL status is shown in «Kill Switch & WSL».
+- **Import WireGuard and AmneziaWG** (`.conf`), Xray JSON and share links (`vless://`, `vmess://`, `trojan://`, `ss://`); paste text in the editor.
+- **Xray subscriptions** (Happ / v2rayN / Clash): base64 link list, plain link list, Xray JSON (single config, config array, multiple proxy outbounds in one config — Happ/Incy), Clash/Mihomo YAML (`proxies:`), base64 JSON/YAML, local file. Auto-update on start and every 6 hours, manual refresh, picking and connecting a server inside a subscription. On refresh, IDs, priorities and route/DNS overrides are preserved; removed servers are deleted; a changed connected server is disconnected. Subscription requests use Happ client headers (`User-Agent`, `x-hwid`, `x-device-os`, `x-ver-os`, `x-device-model`, `x-ver-core`), so panels that only serve Happ clients work; `x-hwid` is stable and stored in `state\hwid.txt`. If a panel returns a stub («Приложение не поддерживается», «Ссылка недействительна», «Максимальное кол-во устройств»), the message is shown in the subscription instead of fake servers. A Happ/Incy JSON array (one config per server) is stored as-is — with balancers, fallback and routing rules.
+- **AmneziaWG 3.1**: `S3/S4`, `HeaderProtectionKey`, `PacketProtectionKey`, `ContentPaddingAddition`, `RekeyAfterTime`, `RekeyTimeout`, `RejectAfterTime`, `KeepaliveTimeout`, `MaxHandshakeAttempts`, `RandomTrailers`, `DisableCookies`, `I1–I5`.
+- **Unified routing plan**: profile priorities, primary tunnel for DNS, bypass routes to servers via the physical gateway, kill switch (firewall + removing physical default routes), network recovery after crashes and restarts. The kill switch is active only while a full-coverage tunnel is running; if the primary tunnel disappears (drop, disconnect, delete), the block is lifted and a warning is shown.
+- **Traffic counters and speed chart**: receive/transmit, totals, 48-point history.
+- **Config editor** with syntax highlighting (WireGuard/AmneziaWG INI, Xray JSON, share links), live validation, route, host-mask, DNS and domain overrides, emoji picker for names.
+- **Xray engine updates** via a manifest (schema 1, sha256) or a local ZIP; the built-in AWG/WG engine updates with the app.
+- **Log**, runtime configs in `%ProgramData%\Krilvox\runtime\<id>`, route plan, engine and WSL diagnostics.
+- **Clean exit**: on exit (and on the next start after a crash) Krilvox stops and removes its `kr-*` services (and legacy `td-*` from the old name), terminates its `xray.exe` processes (plus a Job Object with kill-on-close), removes `kr-*`/`krx*` adapters (and `td-*`/`tdx*`), routes, DNS and kill-switch rules. Only one instance runs — a second launch just shows the first window.
 
-## Как это устроено
+## Quick start
+
+1. Unpack `Krilvox-<version>-win64.zip` into any folder.
+2. Run `Krilvox.exe` — the manifest requests administrator rights (needed for the tunnel service, routes, DNS and firewall).
+3. Add a tunnel:
+   - **Add tunnel ▾ → Import from file…** or the folder icon — `.conf` / `.json` / link list;
+   - **Add tunnel ▾ → Paste config…** — paste config text or a `vless://…` link;
+   - **Add tunnel ▾ → Add subscription…** — paste a subscription URL.
+4. Select a tunnel in the left list and press **Connect** (double-click toggles the connection, right-click opens profile actions).
+5. **Edit** opens the config editor with syntax highlighting; the **Log** tab shows the application log. Language, theme and accent color are in **Add tunnel ▾ → Kill Switch & WSL…** (also quick toggles in the header).
+
+### Subscriptions
+
+- **Add tunnel ▾ → Subscriptions…** lists all subscriptions: server count, update time, error.
+- Subscription servers are listed with **Select** and **Connect/Disconnect** and also appear in the left list.
+- **Auto-update** is on by default: on start and every 6 hours. «Refresh» and «Refresh all» update manually.
+- On refresh, existing servers keep their ID, priority and route/DNS settings (only the config is updated), new servers are added, vanished ones are removed. If a connected server's config changes, the tunnel is disconnected.
+- Supported transports: `raw`/`tcp`, `ws`, `grpc`, `httpupgrade`, `xhttp`; security `none`, `tls`, `reality`; `flow=xtls-rprx-vision`.
+- A local link-list file creates a local subscription without auto-update.
+
+## How it works
 
 ```
-main.go                    точка входа: Wails v3, сервис KVService, режим --tunnel-service
-service_windows.go         диспетчер режима службы SCM
-internal/awgtunnel/        порт службы AmneziaWG (amneziawg-windows, MIT): Wintun, UAPI, конфиг
-internal/engine/           запуск/остановка туннелей: служба SCM (AWG/WG), процесс Xray; копирование service exe + wintun.dll
-internal/supervisor/       координатор: подключение, план маршрутов, DNS, kill switch, трафик, подписки, обновления
-internal/platform/         снимок сети (winipcfg), сетевые операции и firewall (PowerShell), WSL
-internal/wgcfg/            разбор INI WireGuard/AmneziaWG, runtime-конфиг (Table = off)
-internal/xraycfg/          разбор JSON Xray, сборка runtime (TUN + SOCKS + DNS + правила), детали сервера
-internal/sub/              разбор подписок и share-ссылок
-internal/profiles/         профили: метаданные + разобранный конфиг, имена туннелей, маршруты, DNS
-internal/routing/          план маршрутов по приоритетам
-internal/store/            %ProgramData%\Krilvox: профили, settings.json, subscriptions.json
-internal/updater/          манифест обновлений, скачивание, проверка sha256, установка ZIP
-internal/model/            общие типы состояния для UI
-frontend/                  интерфейс (HTML/CSS/JS, встроен в exe)
+main.go                    entry point: Wails v3, KVService, --tunnel-service mode
+service_windows.go         SCM service mode dispatcher
+internal/awgtunnel/        port of the AmneziaWG service (amneziawg-windows, MIT): Wintun, UAPI, config
+internal/engine/           start/stop tunnels: SCM service (AWG/WG), Xray process, service exe + wintun.dll copy
+internal/supervisor/       coordinator: connect, route plan, host masks, DNS, kill switch, traffic, subscriptions, updates
+internal/platform/         network snapshot (winipcfg), net ops and firewall (PowerShell), WSL
+internal/wgcfg/            WireGuard/AmneziaWG INI parser, runtime config (Table = off)
+internal/xraycfg/          Xray JSON parser, runtime builder (TUN + SOCKS + DNS + rules), server details
+internal/sub/              subscriptions and share-link parser
+internal/profiles/         profiles: metadata + parsed config, tunnel names, host masks, routes, DNS
+internal/routing/          priority-based route plan and conflict detection
+internal/store/            %ProgramData%\Krilvox: profiles, settings.json, subscriptions.json
+internal/updater/          update manifest, download, sha256 check, ZIP install
+internal/model/            shared state types for the UI
+frontend/                  interface (HTML/CSS/JS, embedded into the exe; i18n.js, themes, emoji)
 ```
 
-### Туннели AWG/WG
+### AWG/WG tunnels
 
-- При подключении Krilvox пишет runtime-конфиг с `Table = off` и регистрирует службу SCM с именем туннеля (`kr-<id>-<slug>`, допустимые символы `a-z0-9-`).
-- Служба запускается тем же `Krilvox.exe` с аргументом `--tunnel-service <конфиг> <имя> <лог>`. Копия exe и `wintun.dll` лежит в `%ProgramData%\Krilvox\service\<хэш>\` — отдельный каталог на версию сборки, поэтому работающая служба не блокирует обновление файлов; старые каталоги подчищаются автоматически.
-- `amneziawg-go` создаёт адаптер Wintun, назначает адреса и MTU; маршруты, метрики и DNS применяет супервизор по единому плану.
-- Лог службы: `%ProgramData%\Krilvox\logs\tunnel-<имя>.log`.
+- On connect, Krilvox writes a runtime config with `Table = off` and registers an SCM service named after the tunnel (`kr-<id>-<slug>`, allowed characters `a-z0-9-`).
+- The service is started from the same `Krilvox.exe` with `--tunnel-service <config> <name> <log>`. A copy of the exe and `wintun.dll` lives in `%ProgramData%\Krilvox\service\<hash>\` — a separate folder per build, so a running service never blocks file updates; old folders are cleaned automatically.
+- `amneziawg-go` creates the Wintun adapter, assigns addresses and MTU; the supervisor applies routes, metrics and DNS from the unified plan.
+- Service log: `%ProgramData%\Krilvox\logs\tunnel-<name>.log`.
 
-### Туннели Xray
+### Xray tunnels
 
-- Супервизор собирает runtime-конфиг: TUN-инбаунд (`krxNN`, адреса `198.18.N.1/30` и `fd00:6b72:3a00:N::1/126`, DNS `…N.2`), SOCKS5 на `127.0.0.1:<свободный порт>`, DNS-исходящий и правило для порта 53.
-- `xray.exe` запускается как дочерний процесс; ожидается появление адаптера с назначенными адресами, после чего супервизор добавляет маршруты.
+- The supervisor builds the runtime config: TUN inbound (`krxNN`, addresses `198.18.N.1/30` and `fd00:6b72:3a00:N::1/126`, DNS `…N.2`), SOCKS5 on `127.0.0.1:<free port>`, DNS outbound and a rule for port 53.
+- `xray.exe` runs as a child process; the supervisor waits for the adapter with the assigned addresses and then adds routes.
 
-### Сборка
+### Build
 
-Нужен Go 1.26+:
+Go 1.26+ is required.
 
 ```sh
-GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -ldflags "-H windowsgui" -o Krilvox.exe .
+GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -tags production -ldflags "-H windowsgui -s -w" -o Krilvox.exe .
 ```
 
-`-H windowsgui` убирает консольное окно: приложение запускается как GUI-процесс (журнал пишется в `%ProgramData%\Krilvox\logs\krilvox.log`). Крестик окна сворачивает Krilvox в системный трей — туннели продолжают работать; полный выход — через меню значка в трее («Выход»). Масштабирование (Ctrl+±/колесо) и перезагрузка страницы (Ctrl+R/F5) отключены.
+`-H windowsgui` hides the console window: the app starts as a GUI process (log in `%ProgramData%\Krilvox\logs\krilvox.log`). Closing the window hides Krilvox to the system tray — tunnels keep running; full exit is via the tray menu item «Exit». Zoom (Ctrl+±/wheel) and page reload (Ctrl+R/F5) are disabled.
 
-Ресурсы Windows (манифест с `requireAdministrator`, иконка, версия) собираются из `packaging/win/rsrc.rc` в `rsrc_windows_amd64.syso`:
+Windows resources (administrator manifest, icon, version) are built from `packaging/win/rsrc.rc` into `rsrc_windows_amd64.syso`:
 
 ```sh
 (cd packaging/win && x86_64-w64-mingw32-windres -i rsrc.rc -O coff -o ../../rsrc_windows_amd64.syso)
 ```
 
-Linux и macOS (предварительно — интерфейс запускается, но сетевой слой пока только под Windows):
+Linux and macOS (preview: the interface starts, but the network layer is Windows-only for now):
 
 ```sh
-# Linux: нужны libgtk-3-dev, libwebkit2gtk-4.1-dev, pkg-config
+# Linux: needs libgtk-3-dev, libwebkit2gtk-4.1-dev, pkg-config
 CGO_ENABLED=1 go build -tags production -ldflags "-s -w" -o Krilvox .
 
 # macOS
 CGO_ENABLED=1 go build -tags production -ldflags "-s -w" -o Krilvox .
 ```
 
-Тесты:
+Tests:
 
 ```sh
 go test ./internal/...
 ```
 
-### CI и релизы
+### CI and releases
 
-GitHub Actions (`.github/workflows/release.yml`): тесты на каждый push/PR; на тег `v*` (или ручной запуск с версией) собираются `Krilvox-<версия>-win64.zip` (Windows x64, полная версия), `Krilvox-<версия>-linux-amd64.tar.gz` и `Krilvox-<версия>-macos-{arm64,amd64}.zip` (`.app`), затем создаётся GitHub Release с `SHA256SUMS.txt`. Xray-core (v26.12.22) и `wintun.dll` скачиваются из официального релиза Xray-core на этапе сборки.
+GitHub Actions (`.github/workflows/release.yml`): tests on every push/PR; on a `v*` tag (or a manual run with a version) it builds `Krilvox-<version>-win64.zip` (Windows x64, full version), `Krilvox-<version>-linux-amd64.tar.gz` and `Krilvox-<version>-macos-{arm64,amd64}.zip` (`.app`), then creates a GitHub Release with `SHA256SUMS.txt`. Xray-core (v26.12.22) and `wintun.dll` are downloaded from the official Xray-core release during the build.
 
-## Расположение файлов
+## Files
 
-`%ProgramData%\Krilvox\` (ACL ограничены SYSTEM и Administrators):
+`%ProgramData%\Krilvox\` (ACL restricted to SYSTEM and Administrators):
 
-| Путь | Назначение |
+| Path | Purpose |
 |---|---|
-| `profiles\<id>\meta.json`, `config.conf`/`config.json` | профили и их конфиги |
-| `subscriptions.json` | подписки (URL, профили, время обновления, автообновление) |
-| `runtime\<id>\` | runtime-конфиг активного туннеля |
-| `engines\<component>\` | движки (`xray`) + `VERSION`; при старте с сетевого пути движок копируется сюда |
-| `service\<хэш>\Krilvox.exe`, `service\<хэш>\wintun.dll` | хост службы туннелей AWG/WG (свой каталог на версию сборки) |
-| `state\killswitch.json` | сохранённые маршруты/правила kill switch для восстановления |
-| `logs\` | журналы (`krilvox.log`, `tunnel-<имя>.log`) |
-| `settings.json` | настройки (`kill_switch`, `manifest_url`, `selected_id`) |
+| `profiles\<id>\meta.json`, `config.conf`/`config.json` | profiles and their configs |
+| `subscriptions.json` | subscriptions (URL, profiles, update time, auto-update) |
+| `runtime\<id>\` | runtime config of an active tunnel |
+| `engines\<component>\` | engines (`xray`) + `VERSION`; when started from a network path, the engine is copied here |
+| `service\<hash>\Krilvox.exe`, `service\<hash>\wintun.dll` | AWG/WG tunnel service host (own folder per build) |
+| `state\killswitch.json` | saved kill-switch routes/rules for recovery |
+| `logs\` | logs (`krilvox.log`, `tunnel-<name>.log`) |
+| `settings.json` | settings (`kill_switch`, `manifest_url`, `selected_id`, `language`, `theme`, `accent`) |
 
-Рядом с exe:
+Next to the exe:
 
 ```
 Krilvox.exe
@@ -132,6 +143,6 @@ manifest.example.json
 README.md
 ```
 
-Форматы `settings.json`, `subscriptions.json` и `meta.json` совместимы с прежними версиями.
+`settings.json`, `subscriptions.json` and `meta.json` stay compatible with earlier versions.
 
-При первом запуске Krilvox каталог данных прежнего имени `%ProgramData%\TunnelDeck` автоматически переименовывается в `%ProgramData%\Krilvox` (профили, настройки и `state\hwid.txt` сохраняются). Если старый каталог занят работающей службой TunnelDeck и переименовать его не удалось, приложение продолжает работать с ним; старые службы `td-*`, адаптеры `td-*`/`tdx*` и правила firewall группы `TunnelDeck` подчищаются при старте и выходе.
+On first launch, the old-name data folder `%ProgramData%\TunnelDeck` is renamed to `%ProgramData%\Krilvox` (profiles, settings and `state\hwid.txt` are kept). If the old folder is locked by a running TunnelDeck service and cannot be renamed, the app keeps using it; legacy `td-*` services, `td-*`/`tdx*` adapters and `TunnelDeck` firewall rules are cleaned up on start and exit.

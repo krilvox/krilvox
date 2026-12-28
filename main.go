@@ -44,13 +44,16 @@ func (t *KVService) DeleteProfile(id string)      { t.sup.DeleteProfile(id) }
 func (t *KVService) SaveProfile(req supervisor.SaveProfileRequest) {
 	t.sup.SaveProfile(req)
 }
-func (t *KVService) ImportContent(name, text string)  { t.sup.ImportContent(name, text) }
+func (t *KVService) ImportContent(name, text string) { t.sup.ImportContent(name, text) }
 func (t *KVService) SetSettings(killSwitch bool, manifestURL string) {
 	t.sup.SetSettings(killSwitch, manifestURL)
 }
-func (t *KVService) CheckUpdates()             { t.sup.CheckUpdates() }
+func (t *KVService) SetUIPrefs(language, theme, accent string) {
+	t.sup.SetUIPrefs(language, theme, accent)
+}
+func (t *KVService) CheckUpdates()                  { t.sup.CheckUpdates() }
 func (t *KVService) InstallUpdate(component string) { t.sup.InstallUpdate(component) }
-func (t *KVService) CheckWSL()                 { t.sup.CheckWSL() }
+func (t *KVService) CheckWSL()                      { t.sup.CheckWSL() }
 func (t *KVService) AddSubscription(url, name string) {
 	t.sup.AddSubscription(url, name)
 }
@@ -135,7 +138,7 @@ func main() {
 		}
 	}
 	if hasArg(args, "--version") || hasArg(args, "-V") {
-		fmt.Println("Krilvox 0.1.0 (Go, Wails v3)")
+		fmt.Println("Krilvox 0.2.0 (Go, Wails v3)")
 		return
 	}
 	if hasArg(args, "--selftest") {
@@ -144,6 +147,13 @@ func main() {
 	}
 	paths := store.Discover()
 	sup := supervisor.New(paths)
+	uiSettings := store.New(paths).LoadSettings()
+	winTheme := application.Light
+	winBg := application.NewRGB(244, 245, 247)
+	if uiSettings.Theme == "dark" {
+		winTheme = application.Dark
+		winBg = application.NewRGB(15, 18, 22)
+	}
 
 	webFS, err := fs.Sub(frontendAssets, "frontend")
 	if err != nil {
@@ -185,13 +195,13 @@ func main() {
 		Title:              "Krilvox",
 		Width:              920,
 		Height:             700,
-		MinWidth:           680,
-		MinHeight:          500,
-		BackgroundColour:   application.NewRGB(244, 245, 247),
+		MinWidth:           600,
+		MinHeight:          480,
+		BackgroundColour:   winBg,
 		ZoomControlEnabled: false,
 		DevToolsEnabled:    false,
 		Windows: application.WindowsWindow{
-			Theme: application.Light,
+			Theme: winTheme,
 		},
 	})
 

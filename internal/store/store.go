@@ -99,9 +99,35 @@ type Settings struct {
 	KillSwitch  bool   `json:"kill_switch"`
 	ManifestURL string `json:"manifest_url"`
 	SelectedID  string `json:"selected_id,omitempty"`
+	Language    string `json:"language,omitempty"`
+	Theme       string `json:"theme,omitempty"`
+	Accent      string `json:"accent,omitempty"`
 }
 
-func DefaultSettings() Settings { return Settings{KillSwitch: true} }
+func DefaultSettings() Settings {
+	return Settings{KillSwitch: true, Language: "ru", Theme: "dark", Accent: "red"}
+}
+
+// NormalizeSettings приводит значения оформления к допустимым (ru/en,
+// light/dark, red/blue/green/purple/orange), остальные заменяет на значения по умолчанию.
+func NormalizeSettings(s Settings) Settings {
+	switch s.Language {
+	case "ru", "en":
+	default:
+		s.Language = "ru"
+	}
+	switch s.Theme {
+	case "light", "dark":
+	default:
+		s.Theme = "dark"
+	}
+	switch s.Accent {
+	case "red", "blue", "green", "purple", "orange":
+	default:
+		s.Accent = "red"
+	}
+	return s
+}
 
 type SubscriptionMeta struct {
 	ID          string   `json:"id"`
@@ -152,10 +178,11 @@ func (s *Store) LoadSettings() Settings {
 	if err := json.Unmarshal(data, &settings); err != nil {
 		return DefaultSettings()
 	}
-	return settings
+	return NormalizeSettings(settings)
 }
 
 func (s *Store) SaveSettings(settings Settings) error {
+	settings = NormalizeSettings(settings)
 	data, err := json.MarshalIndent(settings, "", "  ")
 	if err != nil {
 		return err

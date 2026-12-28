@@ -1,17 +1,23 @@
 <!DOCTYPE html>
-<html lang="ru">
+<html lang="ru" data-theme="dark" data-accent="red">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>Krilvox</title>
+  <link rel="icon" type="image/png" href="favicon.png" />
   <link rel="stylesheet" href="styles.css" />
   <script src="/wails/runtime.js" type="module"></script>
 </head>
 <body>
   <div id="app">
     <header class="tabs">
-      <button class="tab active" data-tab="tunnels" data-action="tab" data-value="tunnels">Туннели</button>
-      <button class="tab" data-tab="logs" data-action="tab" data-value="logs">Журнал</button>
+      <div class="brand"><img class="brand-logo" src="logo.png" alt="" /><span class="brand-name">Krilvox</span></div>
+      <button class="tab active" data-tab="tunnels" data-action="tab" data-value="tunnels" data-i18n="tab.tunnels">Туннели</button>
+      <button class="tab" data-tab="logs" data-action="tab" data-value="logs" data-i18n="tab.logs">Журнал</button>
+      <div class="tabs-right">
+        <button class="tab-tool" id="btn-lang" data-action="toggle-lang" data-i18n-title="tip.lang" title="Язык интерфейса">EN</button>
+        <button class="tab-tool" id="btn-theme" data-action="toggle-theme" data-i18n-title="tip.theme" title="Светлая / тёмная тема"></button>
+      </div>
     </header>
 
     <main class="page">
@@ -27,49 +33,50 @@
           <div class="bottom-left">
             <button class="add-button" data-action="toggle-add-menu">
               <svg class="ico" viewBox="0 0 20 16" width="20" height="16" aria-hidden="true">
-                <rect x="1" y="2" width="18" height="12" rx="3" fill="#cbd0d8" stroke="#787e88"/>
-                <rect x="1" y="2" width="18" height="5" rx="2.5" fill="#787e88"/>
-                <rect x="1.5" y="9.5" width="12" height="4" rx="1" fill="#dc2626"/>
+                <rect class="ico-body" x="1" y="2" width="18" height="12" rx="3" stroke="var(--icon-two)"/>
+                <rect class="ico-top" x="1" y="2" width="18" height="5" rx="2.5"/>
+                <rect class="ico-accent" x="1.5" y="9.5" width="12" height="4" rx="1"/>
               </svg>
-              <span id="add-label">Добавить туннель</span>
+              <span id="add-label" data-i18n="add.label">Добавить туннель</span>
               <span class="caret">▾</span>
             </button>
-            <button class="icon-btn" id="btn-delete" data-action="delete-selected" title="Удалить туннель">
+            <button class="icon-btn" id="btn-delete" data-action="delete-selected" data-i18n-title="tip.delete" title="Удалить туннель">
               <svg viewBox="0 0 20 20" width="18" height="18"><path d="M5 5 L15 15 M15 5 L5 15" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
             </button>
-            <button class="icon-btn" id="btn-import" data-action="import-file" title="Импорт из файла">
-              <svg viewBox="0 0 20 18" width="20" height="18"><path d="M2 4.5 C2 3.7 2.7 3 3.5 3 H7.5 L9.2 4.8 H16.5 C17.3 4.8 18 5.5 18 6.3 V14.5 C18 15.3 17.3 16 16.5 16 H3.5 C2.7 16 2 15.3 2 14.5 Z" fill="#dc2626" stroke="#991b1b"/></svg>
+            <button class="icon-btn" id="btn-import" data-action="import-file" data-i18n-title="tip.import" title="Импорт из файла">
+              <svg viewBox="0 0 20 18" width="20" height="18"><path class="ico-accent ico-accent-stroke" d="M2 4.5 C2 3.7 2.7 3 3.5 3 H7.5 L9.2 4.8 H16.5 C17.3 4.8 18 5.5 18 6.3 V14.5 C18 15.3 17.3 16 16.5 16 H3.5 C2.7 16 2 15.3 2 14.5 Z"/></svg>
             </button>
           </div>
-          <button class="btn" id="btn-edit" data-action="edit-selected">Редактировать</button>
+          <button class="btn" id="btn-edit" data-action="edit-selected" data-i18n="btn.edit">Редактировать</button>
         </footer>
       </section>
 
       <!-- Вкладка «Журнал» -->
       <section id="view-logs" class="view-logs hidden">
         <div class="logs-toolbar">
-          <button class="btn" data-action="clear-logs">Очистить</button>
-          <button class="btn" data-action="copy-logs">Копировать</button>
-          <label class="check-label"><input type="checkbox" id="logs-autoscroll" checked /> Автопрокрутка</label>
+          <button class="btn" data-action="clear-logs" data-i18n="logs.clear">Очистить</button>
+          <button class="btn" data-action="copy-logs" data-i18n="logs.copy">Копировать</button>
+          <label class="check-label"><input type="checkbox" id="logs-autoscroll" checked /> <span data-i18n="logs.autoscroll">Автопрокрутка</span></label>
         </div>
         <div id="log-list" class="log-list"></div>
       </section>
     </main>
 
     <div id="add-menu" class="popup-menu hidden">
-      <button class="menu-item" data-action="import-file">Импорт из файла…</button>
-      <button class="menu-item" data-action="open-editor-new">Вставить конфиг…</button>
-      <button class="menu-item" data-action="open-add-subscription">Добавить подписку…</button>
+      <button class="menu-item" data-action="import-file" data-i18n="menu.import">Импорт из файла…</button>
+      <button class="menu-item" data-action="open-editor-new" data-i18n="menu.paste">Вставить конфиг…</button>
+      <button class="menu-item" data-action="open-add-subscription" data-i18n="menu.addSub">Добавить подписку…</button>
       <div class="menu-sep"></div>
-      <button class="menu-item" data-action="open-subscriptions">Подписки…</button>
+      <button class="menu-item" data-action="open-subscriptions" data-i18n="menu.subs">Подписки…</button>
       <div class="menu-sep"></div>
-      <button class="menu-item" data-action="open-routes">Маршруты и DNS…</button>
-      <button class="menu-item" data-action="open-engines">Движки и обновления…</button>
-      <button class="menu-item" data-action="open-settings">Kill Switch и WSL…</button>
+      <button class="menu-item" data-action="open-routes" data-i18n="menu.routes">Маршруты и DNS…</button>
+      <button class="menu-item" data-action="open-engines" data-i18n="menu.engines">Движки и обновления…</button>
+      <button class="menu-item" data-action="open-settings" data-i18n="menu.settings">Kill Switch и WSL…</button>
     </div>
 
     <div id="context-menu" class="popup-menu hidden"></div>
     <div id="modal-root" class="modal-root hidden"></div>
+    <div id="emoji-pop" class="emoji-pop hidden"></div>
     <div id="toast-root" class="toast-root"></div>
     <input type="file" id="file-input" class="hidden" />
   </div>

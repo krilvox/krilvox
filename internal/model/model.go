@@ -55,6 +55,7 @@ type ProfileMeta struct {
 	RouteOverride   []string   `json:"route_override,omitempty"`
 	DNSOverride     []string   `json:"dns_override,omitempty"`
 	DNSDomains      []string   `json:"dns_domains,omitempty"`
+	HostMasks       []string   `json:"host_masks,omitempty"`
 	SubscriptionID  string     `json:"subscription_id,omitempty"`
 	SubscriptionKey string     `json:"subscription_key,omitempty"`
 	CreatedAt       int64      `json:"created_at"`
@@ -62,11 +63,11 @@ type ProfileMeta struct {
 }
 
 type PeerDetails struct {
-	PublicKey string   `json:"publicKey"`
-	Preshared bool     `json:"preshared"`
+	PublicKey  string   `json:"publicKey"`
+	Preshared  bool     `json:"preshared"`
 	AllowedIPs []string `json:"allowedIps"`
-	Endpoint  string   `json:"endpoint"`
-	Keepalive int      `json:"keepalive"`
+	Endpoint   string   `json:"endpoint"`
+	Keepalive  int      `json:"keepalive"`
 }
 
 type XrayDetails struct {
@@ -89,37 +90,38 @@ type ProfileDetails struct {
 }
 
 type ProfileView struct {
-	ID               string         `json:"id"`
-	Name             string         `json:"name"`
-	Engine           EngineKind     `json:"engine"`
-	EngineLabel      string         `json:"engineLabel"`
-	Priority         int            `json:"priority"`
-	Status           ProfileStatus  `json:"status"`
-	Summary          string         `json:"summary"`
-	Raw              string         `json:"raw"`
-	EffectiveRoutes  []string       `json:"effectiveRoutes"`
-	AssignedRoutes   []string       `json:"assignedRoutes"`
-	ConflictNotes    []string       `json:"conflictNotes"`
-	IsIdle           bool           `json:"isIdle"`
-	IsPrimary        bool           `json:"isPrimary"`
-	Warnings         []string       `json:"warnings"`
-	RouteOverride    []string       `json:"routeOverride"`
-	DNSOverride      []string       `json:"dnsOverride"`
-	DNSDomains       []string       `json:"dnsDomains"`
-	TunnelName       string         `json:"tunnelName"`
-	Error            string         `json:"error"`
-	SocksPort        int            `json:"socksPort"`
-	Endpoints        []string       `json:"endpoints"`
-	ConfigPath       string         `json:"configPath"`
-	AwgVersionHint   string         `json:"awgVersionHint"`
-	RxBytes          uint64         `json:"rxBytes"`
-	TxBytes          uint64         `json:"txBytes"`
-	RxRateBps        float64        `json:"rxRateBps"`
-	TxRateBps        float64        `json:"txRateBps"`
-	TrafficHistory   [][2]float64   `json:"trafficHistory"`
-	TrafficUpdated   bool           `json:"trafficUpdated"`
-	SubscriptionID   string         `json:"subscriptionId"`
-	Details          ProfileDetails `json:"details"`
+	ID              string         `json:"id"`
+	Name            string         `json:"name"`
+	Engine          EngineKind     `json:"engine"`
+	EngineLabel     string         `json:"engineLabel"`
+	Priority        int            `json:"priority"`
+	Status          ProfileStatus  `json:"status"`
+	Summary         string         `json:"summary"`
+	Raw             string         `json:"raw"`
+	EffectiveRoutes []string       `json:"effectiveRoutes"`
+	AssignedRoutes  []string       `json:"assignedRoutes"`
+	ConflictNotes   []string       `json:"conflictNotes"`
+	IsIdle          bool           `json:"isIdle"`
+	IsPrimary       bool           `json:"isPrimary"`
+	Warnings        []string       `json:"warnings"`
+	RouteOverride   []string       `json:"routeOverride"`
+	DNSOverride     []string       `json:"dnsOverride"`
+	DNSDomains      []string       `json:"dnsDomains"`
+	HostMasks       []string       `json:"hostMasks"`
+	TunnelName      string         `json:"tunnelName"`
+	Error           string         `json:"error"`
+	SocksPort       int            `json:"socksPort"`
+	Endpoints       []string       `json:"endpoints"`
+	ConfigPath      string         `json:"configPath"`
+	AwgVersionHint  string         `json:"awgVersionHint"`
+	RxBytes         uint64         `json:"rxBytes"`
+	TxBytes         uint64         `json:"txBytes"`
+	RxRateBps       float64        `json:"rxRateBps"`
+	TxRateBps       float64        `json:"txRateBps"`
+	TrafficHistory  [][2]float64   `json:"trafficHistory"`
+	TrafficUpdated  bool           `json:"trafficUpdated"`
+	SubscriptionID  string         `json:"subscriptionId"`
+	Details         ProfileDetails `json:"details"`
 }
 
 type PlanRow struct {
@@ -138,12 +140,12 @@ type PlanConflictView struct {
 }
 
 type PlanView struct {
-	Rows        []PlanRow            `json:"rows"`
-	Conflicts   []PlanConflictView   `json:"conflicts"`
-	PrimaryID   string               `json:"primaryId"`
-	PrimaryName string               `json:"primaryName"`
-	FullCover   bool                 `json:"fullCover"`
-	Idle        []string             `json:"idle"`
+	Rows        []PlanRow          `json:"rows"`
+	Conflicts   []PlanConflictView `json:"conflicts"`
+	PrimaryID   string             `json:"primaryId"`
+	PrimaryName string             `json:"primaryName"`
+	FullCover   bool               `json:"fullCover"`
+	Idle        []string           `json:"idle"`
 }
 
 type SubscriptionView struct {
@@ -190,28 +192,31 @@ type WslStatus struct {
 }
 
 type BackendState struct {
-	Profiles           []ProfileView      `json:"profiles"`
-	SelectedID         string             `json:"selectedId"`
-	Subscriptions      []SubscriptionView `json:"subscriptions"`
-	SubscriptionBusy   bool               `json:"subscriptionBusy"`
-	Plan               PlanView           `json:"plan"`
-	ConnectedAny       bool               `json:"connectedAny"`
-	PrimaryName        string             `json:"primaryName"`
-	DNS                []string           `json:"dns"`
-	Admin              bool               `json:"admin"`
-	Supported          bool               `json:"supported"`
-	PlatformNote       string             `json:"platformNote"`
-	KillSwitchSetting  bool               `json:"killSwitchSetting"`
-	KillSwitchActive   bool               `json:"killSwitchActive"`
-	KillSwitchError    string             `json:"killSwitchError"`
-	Wsl                WslStatus          `json:"wsl"`
-	Engines            []EngineView       `json:"engines"`
-	ManifestURL        string             `json:"manifestUrl"`
-	Logs               []LogEntry         `json:"logs"`
-	Busy               string             `json:"busy"`
-	Toast              *Toast             `json:"toast,omitempty"`
-	UpdateBusy         bool               `json:"updateBusy"`
-	UpdateStatus       string             `json:"updateStatus"`
+	Profiles          []ProfileView      `json:"profiles"`
+	SelectedID        string             `json:"selectedId"`
+	Subscriptions     []SubscriptionView `json:"subscriptions"`
+	SubscriptionBusy  bool               `json:"subscriptionBusy"`
+	Plan              PlanView           `json:"plan"`
+	ConnectedAny      bool               `json:"connectedAny"`
+	PrimaryName       string             `json:"primaryName"`
+	DNS               []string           `json:"dns"`
+	Admin             bool               `json:"admin"`
+	Supported         bool               `json:"supported"`
+	PlatformNote      string             `json:"platformNote"`
+	KillSwitchSetting bool               `json:"killSwitchSetting"`
+	KillSwitchActive  bool               `json:"killSwitchActive"`
+	KillSwitchError   string             `json:"killSwitchError"`
+	Wsl               WslStatus          `json:"wsl"`
+	Engines           []EngineView       `json:"engines"`
+	ManifestURL       string             `json:"manifestUrl"`
+	Logs              []LogEntry         `json:"logs"`
+	Busy              string             `json:"busy"`
+	Toast             *Toast             `json:"toast,omitempty"`
+	UpdateBusy        bool               `json:"updateBusy"`
+	UpdateStatus      string             `json:"updateStatus"`
+	Language          string             `json:"language"`
+	Theme             string             `json:"theme"`
+	Accent            string             `json:"accent"`
 }
 
 func (s *BackendState) Selected() *ProfileView {

@@ -42,6 +42,7 @@ func (s *Supervisor) connectProfile(id string) {
 	delete(s.connecting, id)
 	s.setBusy("")
 	if err != nil {
+		delete(s.hostRoutes, id)
 		s.log("error", fmt.Sprintf("«%s»: %v", p.Meta.Name, err))
 		s.errors[id] = err.Error()
 		s.toast("error", err.Error())
@@ -69,11 +70,25 @@ func (s *Supervisor) connectInner(p *profiles.Loaded) error {
 	if !s.lastSnapshot.Admin {
 		return fmt.Errorf("нужны права администратора: перезапустите Krilvox от имени администратора")
 	}
+	id := p.Meta.ID
+	if len(p.Meta.HostMasks) > 0 {
+		prefixes, failed, err := resolveHostMasks(p.Meta.HostMasks, lookupIPAddr)
+		if err != nil {
+			return err
+		}
+		if len(failed) > 0 {
+			s.log("warn", fmt.Sprintf("«%s»: не разрешились маски хостов: %s", p.Meta.Name, strings.Join(failed, ", ")))
+		}
+		s.hostRoutes[id] = prefixes
+	}
+	if err := s.checkRouteConflicts(p); err != nil {
+		delete(s.hostRoutes, id)
+		return err
+	}
 	endpoints, err := s.resolveEndpoints(p)
 	if err != nil {
 		return err
 	}
-	id := p.Meta.ID
 	tunnelName := profiles.TunnelName(p.Meta.Name, id)
 	runtimeDir := s.paths.RuntimeDir(id)
 	if err := os.MkdirAll(runtimeDir, 0o700); err != nil {
@@ -171,6 +186,41 @@ func (s *Supervisor) connectInner(p *profiles.Loaded) error {
 		return err
 	}
 	delete(s.missingTicks, id)
+	return nil
+}
+
+// checkRouteConflicts проверяет, что маршруты подключаемого профиля не
+// конфликтуют с уже работающими туннелями. При пересечении префиксов
+// подключение запрещается: новый туннель не должен отбирать маршруты
+// у другого и молча менять его план.
+func (s *Supervisor) checkRouteConflicts(p *profiles.Loaded) error {
+	claims := []routing.RouteClaim{{
+		ProfileID: p.Meta.ID, Name: p.Meta.Name, Priority: p.Meta.Priority,
+		Prefixes: s.profilePrefixes(p),
+	}}
+	for _, other := range s.profiles {
+		if other.Meta.ID == p.Meta.ID {
+			continue
+		}
+		if _, ok := s.running[other.Meta.ID]; !ok {
+			continue
+		}
+		claims = append(claims, routing.RouteClaim{
+			ProfileID: other.Meta.ID, Name: other.Meta.Name, Priority: other.Meta.Priority,
+			Prefixes: s.profilePrefixes(other),
+		})
+	}
+	if len(claims) == 1 {
+		return nil
+	}
+	plan := routing.Plan(claims)
+	for _, c := range plan.ConflictsFor(p.Meta.ID) {
+		otherName := c.WinnerName
+		if c.WinnerID == p.Meta.ID {
+			otherName = c.LoserName
+		}
+		return fmt.Errorf("конфликт маршрутов: префикс %s уже используется туннелем «%s» — отключите его или измените маршруты", c.Prefix, otherName)
+	}
 	return nil
 }
 
@@ -427,7 +477,7 @@ func (s *Supervisor) replanAndApplyWith(_ bool, snapshot platform.NetSnapshot) e
 		}
 		claims = append(claims, routing.RouteClaim{
 			ProfileID: p.Meta.ID, Name: p.Meta.Name, Priority: p.Meta.Priority,
-			Prefixes: p.RoutePrefixes(),
+			Prefixes: s.profilePrefixes(p),
 		})
 	}
 	newPlan := routing.Plan(claims)
@@ -641,6 +691,7 @@ func (s *Supervisor) disconnectProfile(id string) {
 	}
 	delete(s.missingTicks, id)
 	delete(s.errors, id)
+	delete(s.hostRoutes, id)
 	snap, err := platform.Snapshot()
 	if err == nil {
 		s.lastSnapshot = snap
@@ -743,6 +794,11 @@ func (s *Supervisor) healthTick() {
 				s.log("warn", fmt.Sprintf("health: пересборка плана: %v", err))
 			}
 			s.refreshView()
+		}
+	}
+	if len(s.running) > 0 && s.refreshHostMasks() {
+		if err := s.replanAndApplyWith(false, snap); err != nil {
+			s.log("warn", fmt.Sprintf("health: пересборка маршрутов масок хостов: %v", err))
 		}
 	}
 	if adminChanged || len(s.running) > 0 {

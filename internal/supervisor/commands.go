@@ -23,6 +23,7 @@ type SaveProfileRequest struct {
 	RouteOverride []string `json:"routeOverride"`
 	DNSOverride   []string `json:"dnsOverride"`
 	DNSDomains    []string `json:"dnsDomains"`
+	HostMasks     []string `json:"hostMasks"`
 }
 
 func (s *Supervisor) Select(id string) {
@@ -131,6 +132,10 @@ func (s *Supervisor) saveProfile(req SaveProfileRequest) error {
 		return fmt.Errorf("некорректный DNS: %s", strings.Join(dnsBad, ", "))
 	}
 	domains := sanitizeDomains(req.DNSDomains)
+	hostMasks, badMasks := profiles.NormalizeHostMasks(req.HostMasks)
+	if len(badMasks) > 0 {
+		return fmt.Errorf("некорректная маска хоста: %s", strings.Join(badMasks, ", "))
+	}
 
 	existingIdx := -1
 	for i, p := range s.profiles {
@@ -155,6 +160,7 @@ func (s *Supervisor) saveProfile(req SaveProfileRequest) error {
 	meta.RouteOverride = routeOverride
 	meta.DNSOverride = dnsOK
 	meta.DNSDomains = domains
+	meta.HostMasks = hostMasks
 	meta.UpdatedAt = store.NowUnix()
 	if err := s.store.SaveProfile(meta, raw); err != nil {
 		return fmt.Errorf("не удалось сохранить профиль: %w", err)
@@ -165,6 +171,7 @@ func (s *Supervisor) saveProfile(req SaveProfileRequest) error {
 	} else {
 		s.profiles = append(s.profiles, loaded)
 	}
+	delete(s.hostRoutes, meta.ID)
 	s.errors[meta.ID] = ""
 	delete(s.errors, meta.ID)
 	s.log("info", fmt.Sprintf("профиль сохранён: %s", name))
@@ -279,6 +286,21 @@ func (s *Supervisor) SetSettings(killSwitch bool, manifestURL string) {
 			}
 		} else if !killSwitch && s.killState.Active() {
 			s.restoreKillSwitchOnExit()
+		}
+		s.refreshView()
+	})
+}
+
+// SetUIPrefs сохраняет язык интерфейса, тему и акцентный цвет.
+func (s *Supervisor) SetUIPrefs(language, theme, accent string) {
+	s.do(func() {
+		next := s.settings
+		next.Language = language
+		next.Theme = theme
+		next.Accent = accent
+		s.settings = store.NormalizeSettings(next)
+		if err := s.store.SaveSettings(s.settings); err != nil {
+			s.log("error", fmt.Sprintf("не удалось сохранить настройки: %v", err))
 		}
 		s.refreshView()
 	})

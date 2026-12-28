@@ -24,17 +24,17 @@ import (
 )
 
 type Running struct {
-	ProfileID  string
-	Engine     model.EngineKind
-	Handle     *engine.Handle
-	Alias      string
-	IfIndex    uint32
+	ProfileID   string
+	Engine      model.EngineKind
+	Handle      *engine.Handle
+	Alias       string
+	IfIndex     uint32
 	ExpectedIPs []netip.Prefix
-	SystemDNS  []string
-	Endpoints  []netip.Addr
-	SocksPort  int
-	Slot       int
-	TunnelName string
+	SystemDNS   []string
+	Endpoints   []netip.Addr
+	SocksPort   int
+	Slot        int
+	TunnelName  string
 }
 
 type appliedRoute struct {
@@ -72,6 +72,8 @@ type Supervisor struct {
 	disconnecting map[string]bool
 	errors        map[string]string
 	missingTicks  map[string]int
+	hostRoutes    map[string][]netip.Prefix
+	lastHostCheck time.Time
 
 	appliedTunnelRoutes []appliedRoute
 	appliedBypassRoutes []appliedRoute
@@ -81,12 +83,12 @@ type Supervisor struct {
 	killError           string
 	lastPhysicalAliases []string
 
-	lastSnapshot    platform.NetSnapshot
-	snapshotLoaded  bool
+	lastSnapshot   platform.NetSnapshot
+	snapshotLoaded bool
 
-	logs       []model.LogEntry
-	logSeq     uint64
-	toastSeq   uint64
+	logs     []model.LogEntry
+	logSeq   uint64
+	toastSeq uint64
 
 	trafficPrev    map[string]trafficPrev
 	trafficSpeed   map[string][2]float64
@@ -113,6 +115,7 @@ func New(paths store.AppPaths) *Supervisor {
 		disconnecting:  map[string]bool{},
 		errors:         map[string]string{},
 		missingTicks:   map[string]int{},
+		hostRoutes:     map[string][]netip.Prefix{},
 		trafficPrev:    map[string]trafficPrev{},
 		trafficSpeed:   map[string][2]float64{},
 		trafficHistory: map[string][][2]float64{},
@@ -216,6 +219,9 @@ func (s *Supervisor) initialize() {
 	s.state.KillSwitchSetting = s.settings.KillSwitch
 	s.state.ManifestURL = s.settings.ManifestURL
 	s.state.SelectedID = s.settings.SelectedID
+	s.state.Language = s.settings.Language
+	s.state.Theme = s.settings.Theme
+	s.state.Accent = s.settings.Accent
 	s.refreshView()
 }
 
@@ -239,7 +245,7 @@ func (s *Supervisor) StartBackground() {
 	}
 	s.state.Wsl = platform.ProbeWSL()
 	s.updateWslHostIP()
-	s.log("info", fmt.Sprintf("Krilvox 0.1.0 запущен (Go): профилей — %d, движок AWG/WG — встроен, Xray — %s",
+	s.log("info", fmt.Sprintf("Krilvox 0.2.0 запущен (Go): профилей — %d, движок AWG/WG — встроен, Xray — %s",
 		len(s.profiles), s.xrayStatus()))
 	s.refreshView()
 	s.refreshStaleSubscriptions()
@@ -420,6 +426,14 @@ func (s *Supervisor) refreshView() {
 			status = model.StatusError
 		}
 		effective := p.EffectiveRoutes()
+		if len(p.Meta.HostMasks) > 0 {
+			effective = nil
+			if _, ok := s.running[id]; ok {
+				for _, pref := range s.hostRoutes[id] {
+					effective = append(effective, pref.String())
+				}
+			}
+		}
 		var assigned []string
 		for _, r := range s.plan.RoutesFor(id) {
 			assigned = append(assigned, r.Prefix.String())
@@ -486,12 +500,13 @@ func (s *Supervisor) refreshView() {
 			IsIdle: isIdle, IsPrimary: s.plan.Primary() == id, Warnings: warnings,
 			RouteOverride: nonNil(p.Meta.RouteOverride), DNSOverride: nonNil(p.Meta.DNSOverride),
 			DNSDomains: nonNil(p.Meta.DNSDomains),
+			HostMasks:  nonNil(p.Meta.HostMasks),
 			TunnelName: profiles.TunnelName(p.Meta.Name, id),
-			Error: s.errors[id], SocksPort: socksPort, Endpoints: eps, ConfigPath: configPath,
+			Error:      s.errors[id], SocksPort: socksPort, Endpoints: eps, ConfigPath: configPath,
 			RxBytes: rxBytes, TxBytes: txBytes, RxRateBps: rxRate, TxRateBps: txRate,
 			TrafficHistory: hist, TrafficUpdated: trafficUpdated,
 			SubscriptionID: p.Meta.SubscriptionID,
-			Details: profileDetails(p, socksPort),
+			Details:        profileDetails(p, socksPort),
 		}
 		if p.WG != nil && p.WG.IsAWG() {
 			view.AwgVersionHint = p.WG.AWGVersionHint()
@@ -552,6 +567,9 @@ func (s *Supervisor) refreshView() {
 	s.state.Supported = platform.IsSupported()
 	s.state.Engines = s.engineViews()
 	s.state.ManifestURL = s.settings.ManifestURL
+	s.state.Language = s.settings.Language
+	s.state.Theme = s.settings.Theme
+	s.state.Accent = s.settings.Accent
 	subs := make([]model.SubscriptionView, 0, len(s.subscriptions))
 	for _, sub := range s.subscriptions {
 		count := 0
