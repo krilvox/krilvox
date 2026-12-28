@@ -201,7 +201,7 @@ jobs:
 
   release:
     if: github.event_name == 'workflow_dispatch' || github.ref_type == 'tag'
-    needs: [windows, linux, macos]
+    needs: [windows, linux]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -239,9 +239,36 @@ jobs:
           if gh release view "$TAG" >/dev/null 2>&1; then
             # убираем устаревшие ассеты, которых нет в новой сборке
             for f in $(gh release view "$TAG" --json assets --jq '.assets[].name'); do
+              case "$f" in *.dmg) continue ;; esac # macOS-ассеты грузит отдельная джоба
               if [ ! -f "artifacts/$f" ]; then gh release delete-asset "$TAG" "$f" -y || true; fi
             done
             gh release upload "$TAG" artifacts/* --clobber
           else
             gh release create "$TAG" artifacts/* --title "Krilvox ${VERSION}" --notes-file notes.md
           fi
+
+  release-macos:
+    if: github.event_name == 'workflow_dispatch' || github.ref_type == 'tag'
+    needs: [macos, release]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - name: Загрузить dmg и обновить контрольные суммы
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          VERSION="${{ github.ref_type == 'tag' && github.ref_name || inputs.version }}"
+          VERSION="${VERSION#v}"
+          if [ -z "$VERSION" ]; then VERSION="0.3.0"; fi
+          TAG="v${VERSION}"
+          cd artifacts
+          ls -la
+          sha256sum Krilvox-* > SHA256SUMS.txt
+          gh release upload "$TAG" Krilvox-*-macos-*.dmg SHA256SUMS.txt --clobber
