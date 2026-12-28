@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "components": {
+    "awg": {
+      "version": "3.1.20260814",
+      "url": "https://example.com/krilvox/awg-3.1.20260814.zip",
+      "sha256": "0a860f2940a612a3a031c9c849bcc6aba3ca3e18265732588452cb52d2c82973",
+      "files": [
+        "tunnel.dll",
+        "wintun.dll"
+      ]
+    },
+    "xray": {
+      "version": "26.12.22",
+      "url": "https://example.com/krilvox/xray-26.12.22.zip",
+      "sha256": "588c0416eb40a2c823eea65b2d3501f92c24e5b8647c2f9af56f3a90d04ed7e2",
+      "files": [
+        "xray.exe",
+        "wintun.dll"
+      ]
+    }
+  }
+}

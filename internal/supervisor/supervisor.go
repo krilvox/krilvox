@@ -1,0 +1,710 @@
+// Package supervisor — фоновый координатор туннелей: запуск движков, единый план
+// маршрутов/DNS, kill switch, трафик, подписки и обновления.
+package supervisor
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/netip"
+	"os"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"krilvox/internal/engine"
+	"krilvox/internal/model"
+	"krilvox/internal/platform"
+	"krilvox/internal/profiles"
+	"krilvox/internal/routing"
+	"krilvox/internal/store"
+	"krilvox/internal/updater"
+	"krilvox/internal/wgcfg"
+	"krilvox/internal/xraycfg"
+)
+
+type Running struct {
+	ProfileID  string
+	Engine     model.EngineKind
+	Handle     *engine.Handle
+	Alias      string
+	IfIndex    uint32
+	ExpectedIPs []netip.Prefix
+	SystemDNS  []string
+	Endpoints  []netip.Addr
+	SocksPort  int
+	Slot       int
+	TunnelName string
+}
+
+type appliedRoute struct {
+	Prefix  string
+	IfIndex uint32
+	NextHop string
+}
+
+type trafficPrev struct {
+	Rx uint64
+	Tx uint64
+	At time.Time
+}
+
+type Supervisor struct {
+	paths  store.AppPaths
+	store  *store.Store
+	engine *engine.Manager
+
+	mu     sync.Mutex
+	state  model.BackendState
+	cached model.BackendState
+
+	onUpdate func(model.BackendState)
+	cmds     chan func()
+	stopCh   chan struct{}
+	doneCh   chan struct{}
+
+	profiles      []*profiles.Loaded
+	subscriptions []store.SubscriptionMeta
+	settings      store.Settings
+	running       map[string]*Running
+	plan          routing.RoutePlan
+	connecting    map[string]bool
+	disconnecting map[string]bool
+	errors        map[string]string
+	missingTicks  map[string]int
+
+	appliedTunnelRoutes []appliedRoute
+	appliedBypassRoutes []appliedRoute
+	appliedDNSIf        uint32
+
+	killState           platform.KillSwitchState
+	killError           string
+	lastPhysicalAliases []string
+
+	lastSnapshot    platform.NetSnapshot
+	snapshotLoaded  bool
+
+	logs       []model.LogEntry
+	logSeq     uint64
+	toastSeq   uint64
+
+	trafficPrev    map[string]trafficPrev
+	trafficSpeed   map[string][2]float64
+	trafficHistory map[string][][2]float64
+
+	fetchingSubs map[string]bool
+	hwid         string
+	manifest     *updater.Manifest
+	lastSubCheck time.Time
+	lastTick     time.Time
+}
+
+func New(paths store.AppPaths) *Supervisor {
+	st := store.New(paths)
+	s := &Supervisor{
+		paths:          paths,
+		store:          st,
+		engine:         engine.NewManager(paths),
+		cmds:           make(chan func(), 64),
+		stopCh:         make(chan struct{}),
+		doneCh:         make(chan struct{}),
+		running:        map[string]*Running{},
+		connecting:     map[string]bool{},
+		disconnecting:  map[string]bool{},
+		errors:         map[string]string{},
+		missingTicks:   map[string]int{},
+		trafficPrev:    map[string]trafficPrev{},
+		trafficSpeed:   map[string][2]float64{},
+		trafficHistory: map[string][][2]float64{},
+		fetchingSubs:   map[string]bool{},
+	}
+	s.initialize()
+	return s
+}
+
+func (s *Supervisor) OnUpdate(fn func(model.BackendState)) { s.onUpdate = fn }
+
+// State возвращает последний опубликованный снимок состояния для UI.
+// Сам s.state меняет только цикл супервизора, поэтому чтение идёт из кэша.
+func (s *Supervisor) State() model.BackendState {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	cp := s.cached
+	cp.Profiles = append([]model.ProfileView(nil), s.cached.Profiles...)
+	cp.Logs = append([]model.LogEntry(nil), s.cached.Logs...)
+	cp.Subscriptions = append([]model.SubscriptionView(nil), s.cached.Subscriptions...)
+	return cp
+}
+
+func cloneState(st model.BackendState) model.BackendState {
+	cp := st
+	cp.Profiles = append([]model.ProfileView(nil), st.Profiles...)
+	cp.Logs = append([]model.LogEntry(nil), st.Logs...)
+	cp.Subscriptions = append([]model.SubscriptionView(nil), st.Subscriptions...)
+	if st.Toast != nil {
+		t := *st.Toast
+		cp.Toast = &t
+	}
+	return cp
+}
+
+func (s *Supervisor) publish() {
+	cp := cloneState(s.state)
+	s.mu.Lock()
+	s.cached = cp
+	s.mu.Unlock()
+	if s.onUpdate != nil {
+		s.onUpdate(cloneState(cp))
+	}
+}
+
+func (s *Supervisor) log(level, text string) {
+	s.logSeq++
+	entry := model.LogEntry{
+		Seq: s.logSeq, Level: level, Time: time.Now().Format("15:04:05"), Text: text,
+	}
+	s.logs = append(s.logs, entry)
+	if len(s.logs) > 2000 {
+		s.logs = s.logs[len(s.logs)-2000:]
+	}
+	s.state.Logs = append([]model.LogEntry(nil), s.logs...)
+	// дублируем в файл журнала
+	line := fmt.Sprintf("%s %s %s\n", entry.Time, strings.ToUpper(level), text)
+	f, err := os.OpenFile(s.paths.LogsDir()+"/krilvox.log", os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	if err == nil {
+		_, _ = f.WriteString(line)
+		_ = f.Close()
+	}
+}
+
+func (s *Supervisor) toast(kind, text string) {
+	s.toastSeq++
+	t := model.Toast{ID: s.toastSeq, Kind: kind, Text: text}
+	s.state.Toast = &t
+	s.publish()
+}
+
+func (s *Supervisor) setBusy(text string) {
+	s.state.Busy = text
+	s.publish()
+}
+
+func (s *Supervisor) initialize() {
+	_ = s.store.EnsureDirs()
+	s.hwid = s.loadHWID()
+	s.settings = s.store.LoadSettings()
+	if data, err := os.ReadFile(s.paths.StateFile("killswitch.json")); err == nil {
+		_ = json.Unmarshal(data, &s.killState)
+	}
+	report := s.store.LoadAll()
+	s.profiles = report.Profiles
+	for _, p := range report.Problems {
+		s.log("warn", "профиль пропущен: "+p)
+	}
+	s.subscriptions = s.store.LoadSubscriptions()
+	for i := range s.subscriptions {
+		if s.subscriptions[i].ProfileIDs == nil {
+			s.subscriptions[i].ProfileIDs = []string{}
+		}
+	}
+	s.engine.Refresh()
+	s.state.Supported = platform.IsSupported()
+	s.state.PlatformNote = ""
+	if !platform.IsSupported() {
+		s.state.PlatformNote = "Сетевые функции доступны только в Windows 10/11. Здесь работает только просмотр и редактирование профилей."
+	}
+	s.state.KillSwitchSetting = s.settings.KillSwitch
+	s.state.ManifestURL = s.settings.ManifestURL
+	s.state.SelectedID = s.settings.SelectedID
+	s.refreshView()
+}
+
+// StartBackground выполняет медленную инициализацию и запускает цикл событий.
+func (s *Supervisor) StartBackground() {
+	// Восстановление после прошлого запуска (маршруты/firewall).
+	hadState := s.killState.Active()
+	if err := platform.CleanupStale(ptrKillState(hadState, &s.killState)); err != nil {
+		s.log("warn", "очистка прошлого состояния: "+err.Error())
+	} else if hadState {
+		s.log("warn", "обнаружено незавершённое состояние kill switch — маршруты и правила восстановлены")
+	}
+	s.killState = platform.KillSwitchState{}
+	_ = os.Remove(s.paths.StateFile("killswitch.json"))
+
+	if snap, err := platform.Snapshot(); err == nil {
+		s.lastSnapshot = snap
+		s.snapshotLoaded = true
+	} else {
+		s.log("warn", "сетевой снимок недоступен: "+err.Error())
+	}
+	s.state.Wsl = platform.ProbeWSL()
+	s.updateWslHostIP()
+	s.log("info", fmt.Sprintf("Krilvox 0.1.0 запущен (Go): профилей — %d, движок AWG/WG — встроен, Xray — %s",
+		len(s.profiles), s.xrayStatus()))
+	s.refreshView()
+	s.refreshStaleSubscriptions()
+	go s.loop()
+}
+
+func ptrKillState(active bool, st *platform.KillSwitchState) *platform.KillSwitchState {
+	if active {
+		return st
+	}
+	return nil
+}
+
+func (s *Supervisor) xrayStatus() string {
+	if s.engine.XrayExe != "" {
+		return "найден"
+	}
+	return "не найден"
+}
+
+// Shutdown останавливает все туннели и восстанавливает сеть.
+func (s *Supervisor) Shutdown() {
+	select {
+	case <-s.stopCh:
+		return
+	default:
+	}
+	close(s.stopCh)
+	<-s.doneCh
+}
+
+func (s *Supervisor) shutdownInternal() {
+	ids := make([]string, 0, len(s.running))
+	for id := range s.running {
+		ids = append(ids, id)
+	}
+	for _, id := range ids {
+		if r := s.running[id]; r != nil {
+			_ = s.engine.StopTunnel(r.Handle)
+			delete(s.running, id)
+		}
+	}
+	s.restoreKillSwitchOnExit()
+	_ = s.syncBypassRoutes(&s.lastSnapshot)
+	s.replanAndApply(false)
+	// При выходе удаляем все службы, процессы и интерфейсы Krilvox, чтобы в
+	// системе не осталось висящих адаптеров и маршрутов.
+	if platform.IsSupported() {
+		s.engine.CleanupOrphans()
+	}
+	if s.settings.SelectedID != s.state.SelectedID {
+		s.settings.SelectedID = s.state.SelectedID
+		_ = s.store.SaveSettings(s.settings)
+	}
+}
+
+func (s *Supervisor) restoreKillSwitchOnExit() {
+	if !s.killState.Active() {
+		return
+	}
+	_ = platform.KillSwitchRemoveRules()
+	if len(s.killState.RemovedDefaults) > 0 {
+		_ = platform.RestoreDefaults(s.killState.RemovedDefaults)
+	}
+	s.killState = platform.KillSwitchState{}
+	_ = os.Remove(s.paths.StateFile("killswitch.json"))
+}
+
+func (s *Supervisor) loop() {
+	defer close(s.doneCh)
+	// Убираем службы/адаптеры/процессы, оставшиеся от прошлого запуска или сбоя.
+	if platform.IsSupported() {
+		s.engine.CleanupOrphans()
+	}
+	ticker := time.NewTicker(700 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-s.stopCh:
+			s.shutdownInternal()
+			return
+		case fn := <-s.cmds:
+			fn()
+		case <-ticker.C:
+			for {
+				select {
+				case fn := <-s.cmds:
+					fn()
+				default:
+					goto drained
+				}
+			}
+		drained:
+			interval := 5 * time.Second
+			if len(s.running) > 0 || s.killState.Active() {
+				interval = 2 * time.Second
+			}
+			if time.Since(s.lastTick) >= interval {
+				s.lastTick = time.Now()
+				s.healthTick()
+			}
+			if time.Since(s.lastSubCheck) >= 10*time.Minute {
+				s.lastSubCheck = time.Now()
+				s.refreshStaleSubscriptions()
+			}
+		}
+	}
+}
+
+func (s *Supervisor) do(fn func()) {
+	select {
+	case s.cmds <- fn:
+	case <-s.stopCh:
+	}
+}
+
+// refreshSnapshotAndView снимает сеть и пересобирает состояние UI.
+func (s *Supervisor) refreshSnapshotAndView() {
+	if snap, err := platform.Snapshot(); err == nil {
+		s.lastSnapshot = snap
+		s.snapshotLoaded = true
+		s.updateTraffic(&snap)
+	} else {
+		s.log("warn", "сетевой снимок недоступен: "+err.Error())
+	}
+	s.engine.Refresh()
+	s.updateWslHostIP()
+	s.refreshView()
+}
+
+func (s *Supervisor) updateWslHostIP() {
+	if s.state.Wsl.Adapter == "" {
+		return
+	}
+	if ip, ok := s.lastSnapshot.IPForAlias(s.state.Wsl.Adapter); ok {
+		s.state.Wsl.HostIP = ip
+	}
+}
+
+func (s *Supervisor) updateTraffic(snap *platform.NetSnapshot) {
+	now := time.Now()
+	for id, r := range s.running {
+		rx, tx, ok := snap.StatsForAlias(r.Alias)
+		if !ok {
+			continue
+		}
+		if prev, ok := s.trafficPrev[id]; ok {
+			dt := now.Sub(prev.At).Seconds()
+			if dt > 0.2 && rx >= prev.Rx && tx >= prev.Tx {
+				rxBps := float64(rx-prev.Rx) * 8 / dt
+				txBps := float64(tx-prev.Tx) * 8 / dt
+				s.trafficSpeed[id] = [2]float64{rxBps, txBps}
+				h := append(s.trafficHistory[id], [2]float64{rxBps, txBps})
+				if len(h) > 48 {
+					h = h[len(h)-48:]
+				}
+				s.trafficHistory[id] = h
+			}
+		}
+		s.trafficPrev[id] = trafficPrev{Rx: rx, Tx: tx, At: now}
+	}
+}
+
+// refreshView пересобирает model.BackendState по текущим данным и публикует его.
+func (s *Supervisor) refreshView() {
+	s.engine.Refresh()
+	views := make([]model.ProfileView, 0, len(s.profiles))
+	for _, p := range s.profiles {
+		id := p.Meta.ID
+		status := model.StatusDisconnected
+		if s.connecting[id] {
+			status = model.StatusConnecting
+		} else if s.disconnecting[id] {
+			status = model.StatusDisconnecting
+		} else if _, ok := s.running[id]; ok {
+			status = model.StatusConnected
+		} else if _, ok := s.errors[id]; ok {
+			status = model.StatusError
+		}
+		effective := p.EffectiveRoutes()
+		var assigned []string
+		for _, r := range s.plan.RoutesFor(id) {
+			assigned = append(assigned, r.Prefix.String())
+		}
+		var conflicts []string
+		for _, c := range s.plan.ConflictsFor(id) {
+			if c.LoserID == id {
+				conflicts = append(conflicts, fmt.Sprintf("%s перекрыт профилем «%s» (выше приоритет)", c.Prefix, c.WinnerName))
+			} else {
+				conflicts = append(conflicts, fmt.Sprintf("%s перекрывает профиль «%s»", c.Prefix, c.LoserName))
+			}
+		}
+		var warnings []string
+		if p.WG != nil {
+			warnings = append(warnings, p.WG.Warnings...)
+			if len(p.Meta.RouteOverride) > 0 {
+				allowed := p.WG.AllowedIPs()
+				for _, rs := range p.Meta.RouteOverride {
+					rp, err := netip.ParsePrefix(rs)
+					if err != nil {
+						continue
+					}
+					covered := false
+					for _, a := range allowed {
+						if a.Addr().Is6() == rp.Addr().Is6() && a.Bits() <= rp.Bits() && a.Contains(rp.Addr()) {
+							covered = true
+							break
+						}
+					}
+					if !covered && len(allowed) > 0 {
+						warnings = append(warnings, fmt.Sprintf("маршрут %s не входит в AllowedIPs — WireGuard не примет такой трафик", rp))
+					}
+				}
+			}
+		}
+		isIdle := contains(s.plan.Idle, id)
+		if isIdle {
+			warnings = append(warnings, "все маршруты перекрыты более приоритетными профилями — туннель не получит трафик")
+		}
+		eps := p.EndpointStrings()
+		socksPort := 0
+		configPath := ""
+		if r, ok := s.running[id]; ok {
+			socksPort = r.SocksPort
+			configPath = s.paths.RuntimeDir(id)
+		}
+		var hist [][2]float64
+		if h, ok := s.trafficHistory[id]; ok {
+			hist = append([][2]float64(nil), h...)
+		}
+		var rxRate, txRate float64
+		if sp, ok := s.trafficSpeed[id]; ok {
+			rxRate, txRate = sp[0], sp[1]
+		}
+		var rxBytes, txBytes uint64
+		if tp, ok := s.trafficPrev[id]; ok {
+			rxBytes, txBytes = tp.Rx, tp.Tx
+		}
+		_, trafficUpdated := s.trafficPrev[id]
+		view := model.ProfileView{
+			ID: id, Name: p.Meta.Name, Engine: p.Meta.Engine, EngineLabel: p.Meta.Engine.Label(),
+			Priority: p.Meta.Priority, Status: status, Summary: p.SummaryLine(), Raw: p.Raw,
+			EffectiveRoutes: effective, AssignedRoutes: assigned, ConflictNotes: conflicts,
+			IsIdle: isIdle, IsPrimary: s.plan.Primary() == id, Warnings: warnings,
+			RouteOverride: nonNil(p.Meta.RouteOverride), DNSOverride: nonNil(p.Meta.DNSOverride),
+			DNSDomains: nonNil(p.Meta.DNSDomains),
+			TunnelName: profiles.TunnelName(p.Meta.Name, id),
+			Error: s.errors[id], SocksPort: socksPort, Endpoints: eps, ConfigPath: configPath,
+			RxBytes: rxBytes, TxBytes: txBytes, RxRateBps: rxRate, TxRateBps: txRate,
+			TrafficHistory: hist, TrafficUpdated: trafficUpdated,
+			SubscriptionID: p.Meta.SubscriptionID,
+			Details: profileDetails(p, socksPort),
+		}
+		if p.WG != nil && p.WG.IsAWG() {
+			view.AwgVersionHint = p.WG.AWGVersionHint()
+		}
+		views = append(views, view)
+	}
+	s.state.Profiles = views
+
+	nameOf := func(id string) string {
+		for _, p := range s.profiles {
+			if p.Meta.ID == id {
+				return p.Meta.Name
+			}
+		}
+		return id
+	}
+	engineOf := func(id string) model.EngineKind {
+		for _, p := range s.profiles {
+			if p.Meta.ID == id {
+				return p.Meta.Engine
+			}
+		}
+		return model.EngineWireGuard
+	}
+	var rows []model.PlanRow
+	for _, r := range s.plan.Routes {
+		rows = append(rows, model.PlanRow{
+			Prefix: r.Prefix.String(), ProfileID: r.ProfileID, ProfileName: nameOf(r.ProfileID),
+			Engine: engineOf(r.ProfileID), Rank: r.Rank, IsDefault: r.Prefix.Bits() == 0,
+		})
+	}
+	var conflicts []model.PlanConflictView
+	for _, c := range s.plan.Conflicts {
+		conflicts = append(conflicts, model.PlanConflictView{Prefix: c.Prefix.String(), WinnerName: c.WinnerName, LoserName: c.LoserName})
+	}
+	primaryID := s.plan.Primary()
+	idleNames := make([]string, 0, len(s.plan.Idle))
+	for _, id := range s.plan.Idle {
+		idleNames = append(idleNames, nameOf(id))
+	}
+	s.state.Plan = model.PlanView{
+		Rows: rows, Conflicts: conflicts, PrimaryID: primaryID, PrimaryName: nameOf(primaryID),
+		FullCover: s.plan.CoversDefault(), Idle: idleNames,
+	}
+	if _, ok := s.findProfile(s.state.SelectedID); !ok {
+		s.state.SelectedID = ""
+		if len(s.profiles) > 0 {
+			s.state.SelectedID = s.profiles[0].Meta.ID
+		}
+	}
+	s.state.ConnectedAny = len(s.running) > 0
+	s.state.PrimaryName = s.state.Plan.PrimaryName
+	s.state.DNS = s.primaryDNSDisplay()
+	s.state.KillSwitchSetting = s.settings.KillSwitch
+	s.state.KillSwitchActive = s.killState.Active()
+	s.state.KillSwitchError = s.killError
+	s.state.Admin = s.lastSnapshot.Admin
+	s.state.Supported = platform.IsSupported()
+	s.state.Engines = s.engineViews()
+	s.state.ManifestURL = s.settings.ManifestURL
+	subs := make([]model.SubscriptionView, 0, len(s.subscriptions))
+	for _, sub := range s.subscriptions {
+		count := 0
+		for _, p := range s.profiles {
+			if p.Meta.SubscriptionID == sub.ID {
+				count++
+			}
+		}
+		subs = append(subs, model.SubscriptionView{
+			ID: sub.ID, Name: sub.Name, URL: sub.URL, Count: count,
+			LastUpdated: sub.LastUpdated, LastError: sub.LastError,
+			AutoUpdate: sub.AutoUpdate, Fetching: s.fetchingSubs[sub.ID],
+		})
+	}
+	s.state.Subscriptions = subs
+	s.state.SubscriptionBusy = len(s.fetchingSubs) > 0
+	s.state.Logs = append([]model.LogEntry(nil), s.logs...)
+	s.publish()
+}
+
+func (s *Supervisor) findProfile(id string) (*profiles.Loaded, bool) {
+	for _, p := range s.profiles {
+		if p.Meta.ID == id {
+			return p, true
+		}
+	}
+	return nil, false
+}
+
+func contains(list []string, v string) bool {
+	for _, x := range list {
+		if x == v {
+			return true
+		}
+	}
+	return false
+}
+
+func nonNil(v []string) []string {
+	if v == nil {
+		return []string{}
+	}
+	return append([]string(nil), v...)
+}
+
+func (s *Supervisor) primaryDNSDisplay() []string {
+	primary := s.plan.Primary()
+	if primary == "" {
+		return nil
+	}
+	if _, ok := s.running[primary]; !ok {
+		return nil
+	}
+	return s.systemDNSForPrimary(primary, &s.plan)
+}
+
+func (s *Supervisor) systemDNSForPrimary(primary string, plan *routing.RoutePlan) []string {
+	r := s.running[primary]
+	if r == nil {
+		return nil
+	}
+	var out []string
+	if plan.PrimaryV4 == primary {
+		var v4 []string
+		for _, d := range r.SystemDNS {
+			if ip, err := netip.ParseAddr(d); err == nil && ip.Is4() {
+				v4 = append(v4, d)
+			}
+		}
+		if len(v4) == 0 {
+			out = append(out, "1.1.1.1")
+		} else {
+			out = append(out, v4...)
+		}
+	}
+	if plan.PrimaryV6 == primary {
+		var v6 []string
+		for _, d := range r.SystemDNS {
+			if ip, err := netip.ParseAddr(d); err == nil && ip.Is6() {
+				v6 = append(v6, d)
+			}
+		}
+		if len(v6) == 0 {
+			out = append(out, "2606:4700:4700::1111")
+		} else {
+			out = append(out, v6...)
+		}
+	}
+	return out
+}
+
+func profileDetails(p *profiles.Loaded, socksPort int) model.ProfileDetails {
+	if p.WG != nil {
+		wg := p.WG
+		pub, _ := wgcfg.DerivePublicKey(wg.Interface.PrivateKey)
+		listen := "—"
+		if wg.Interface.ListenPort != nil {
+			listen = fmt.Sprintf("%d", *wg.Interface.ListenPort)
+		}
+		var addrs []string
+		for _, a := range wg.Interface.Addresses {
+			addrs = append(addrs, a.String())
+		}
+		d := model.ProfileDetails{PublicKey: pub, ListenPort: listen, Addresses: addrs}
+		if len(wg.Peers) > 0 {
+			peer := wg.Peers[0]
+			pd := &model.PeerDetails{
+				PublicKey: peer.PublicKey, Preshared: peer.PresharedKey != "",
+				Keepalive: 0,
+			}
+			for _, a := range peer.AllowedIPs {
+				pd.AllowedIPs = append(pd.AllowedIPs, a.String())
+			}
+			if peer.Endpoint != nil {
+				pd.Endpoint = peer.Endpoint.String()
+			}
+			if peer.PersistentKeepalive != nil {
+				pd.Keepalive = int(*peer.PersistentKeepalive)
+			}
+			d.Peer = pd
+		}
+		return d
+	}
+	d := model.ProfileDetails{Addresses: []string{}}
+	if xd := xraycfg.ExtractDetails(p.Xray); xd != nil {
+		d.Xray = &model.XrayDetails{
+			Protocol: xd.Protocol, Server: xd.Server, Port: xd.Port, Transport: xd.Transport,
+			Security: xd.Security, SNI: xd.SNI, Flow: xd.Flow, SocksPort: socksPort,
+		}
+	}
+	return d
+}
+
+func (s *Supervisor) engineViews() []model.EngineView {
+	views := s.engine.EngineViews()
+	// managed-флаг для Xray по VERSION/каталогу ProgramData
+	for i := range views {
+		if views[i].Component == "xray" && views[i].Ready {
+			inst := updater.InstalledEngineInfo(s.paths, "xray")
+			if inst.Version != "" && views[i].Version == "" {
+				views[i].Version = inst.Version
+			}
+			views[i].Managed = inst.Managed
+		}
+	}
+	return views
+}
+
+func sortedKeysSet(m map[string]bool) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}

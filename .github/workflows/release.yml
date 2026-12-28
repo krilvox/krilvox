@@ -1,0 +1,236 @@
+name: Build and release
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Версия релиза без префикса v (например 0.1.0)'
+        required: true
+        default: '0.1.0'
+
+permissions:
+  contents: read
+
+env:
+  XRAY_VERSION: '26.12.22'
+  AWG_VERSION: '3.1.20260814'
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - run: go test ./internal/...
+
+  windows:
+    needs: test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Скачать Xray и wintun
+        shell: pwsh
+        run: |
+          $ver = "${{ env.XRAY_VERSION }}"
+          Invoke-WebRequest -Uri "https://github.com/XTLS/Xray-core/releases/download/v$ver/Xray-windows-64.zip" -OutFile xray.zip
+          Expand-Archive xray.zip -DestinationPath xray-tmp -Force
+          $dst = "dist/Krilvox-win64"
+          New-Item -ItemType Directory -Force "$dst/engines/xray", "$dst/engines/awg" | Out-Null
+          Copy-Item xray-tmp/xray.exe, xray-tmp/wintun.dll, xray-tmp/geoip.dat, xray-tmp/geosite.dat, xray-tmp/LICENSE, xray-tmp/LICENSE-Wintun "$dst/engines/xray/"
+          Set-Content -NoNewline "$dst/engines/xray/VERSION" $ver
+          Copy-Item xray-tmp/wintun.dll "$dst/engines/awg/wintun.dll"
+          Set-Content -NoNewline "$dst/engines/awg/VERSION" "${{ env.AWG_VERSION }}"
+      - name: Собрать Krilvox.exe
+        shell: pwsh
+        run: |
+          $env:CGO_ENABLED = "0"
+          $env:GOOS = "windows"
+          $env:GOARCH = "amd64"
+          go build -tags production -ldflags "-H windowsgui -s -w" -o dist/Krilvox-win64/Krilvox.exe .
+      - name: Упаковать
+        shell: pwsh
+        run: |
+          $version = "${{ github.ref_type == 'tag' && github.ref_name || inputs.version }}".TrimStart("v")
+          if ([string]::IsNullOrEmpty($version)) { $version = "0.1.0" }
+          Copy-Item README.md dist/Krilvox-win64/README.md
+          Copy-Item packaging/manifest.example.json dist/Krilvox-win64/manifest.example.json
+          Push-Location dist/Krilvox-win64
+          $hash = (Get-FileHash Krilvox.exe -Algorithm SHA256).Hash.ToLower()
+          "$hash  Krilvox.exe" | Set-Content -Encoding ascii SHA256SUMS.txt
+          Pop-Location
+          Compress-Archive -Path dist/Krilvox-win64 -DestinationPath "dist/Krilvox-$version-win64.zip" -Force
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: dist/Krilvox-*-win64.zip
+
+  linux:
+    needs: test
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Зависимости Wails (GTK/WebKit)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev pkg-config
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Скачать Xray
+        run: |
+          set -euo pipefail
+          dst=dist/Krilvox-linux-amd64/engines/xray
+          mkdir -p "$dst"
+          curl -fsSL -o xray.zip "https://github.com/XTLS/Xray-core/releases/download/v${XRAY_VERSION}/Xray-linux-64.zip"
+          unzip -q xray.zip -d xray-tmp
+          cp xray-tmp/xray xray-tmp/geoip.dat xray-tmp/geosite.dat xray-tmp/LICENSE "$dst/"
+          printf '%s' "$XRAY_VERSION" > "$dst/VERSION"
+      - name: Собрать
+        env:
+          CGO_ENABLED: '1'
+        run: go build -tags production -ldflags "-s -w" -o dist/Krilvox-linux-amd64/Krilvox .
+      - name: Упаковать
+        run: |
+          set -euo pipefail
+          VERSION="${{ github.ref_type == 'tag' && github.ref_name || inputs.version }}"
+          VERSION="${VERSION#v}"
+          if [ -z "$VERSION" ]; then VERSION="0.1.0"; fi
+          cd dist/Krilvox-linux-amd64
+          cp ../../README.md ../../packaging/manifest.example.json .
+          sha256sum Krilvox > SHA256SUMS.txt
+          cd ..
+          tar czf "Krilvox-${VERSION}-linux-amd64.tar.gz" Krilvox-linux-amd64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: dist/Krilvox-*-linux-amd64.tar.gz
+
+  macos:
+    needs: test
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            xray_asset: Xray-macos-arm64-v8a.zip
+          - arch: amd64
+            xray_asset: Xray-macos-64.zip
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Скачать Xray
+        run: |
+          set -euo pipefail
+          dst=build/engines-xray
+          mkdir -p "$dst"
+          curl -fsSL -o xray.zip "https://github.com/XTLS/Xray-core/releases/download/v${XRAY_VERSION}/${{ matrix.xray_asset }}"
+          unzip -q xray.zip -d xray-tmp
+          cp xray-tmp/xray xray-tmp/geoip.dat xray-tmp/geosite.dat xray-tmp/LICENSE "$dst/"
+          printf '%s' "$XRAY_VERSION" > "$dst/VERSION"
+      - name: Собрать
+        env:
+          CGO_ENABLED: '1'
+          GOARCH: ${{ matrix.arch }}
+        run: go build -tags production -ldflags "-s -w" -o build/Krilvox .
+      - name: Собрать Krilvox.app
+        run: |
+          set -euo pipefail
+          VERSION="${{ github.ref_type == 'tag' && github.ref_name || inputs.version }}"
+          VERSION="${VERSION#v}"
+          if [ -z "$VERSION" ]; then VERSION="0.1.0"; fi
+          APP=build/Krilvox.app
+          mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/engines/xray"
+          cp build/Krilvox "$APP/Contents/MacOS/Krilvox"
+          cp build/engines-xray/* "$APP/Contents/Resources/engines/xray/"
+          cp README.md packaging/manifest.example.json "$APP/Contents/Resources/"
+          mkdir -p build/icon.iconset
+          mk() { sips -z "$1" "$1" assets/krilvox.png --out "build/icon.iconset/$2" >/dev/null; }
+          mk 16 icon_16x16.png
+          mk 32 icon_16x16@2x.png
+          mk 32 icon_32x32.png
+          mk 64 icon_32x32@2x.png
+          mk 128 icon_128x128.png
+          mk 256 icon_128x128@2x.png
+          mk 256 icon_256x256.png
+          mk 512 icon_256x256@2x.png
+          mk 512 icon_512x512.png
+          mk 512 icon_512x512@2x.png
+          iconutil -c icns build/icon.iconset -o "$APP/Contents/Resources/icon.icns"
+          cat > "$APP/Contents/Info.plist" <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+          <key>CFBundleExecutable</key><string>Krilvox</string>
+          <key>CFBundleIconFile</key><string>icon.icns</string>
+          <key>CFBundleIdentifier</key><string>ru.krilvox.app</string>
+          <key>CFBundleName</key><string>Krilvox</string>
+          <key>CFBundlePackageType</key><string>APPL</string>
+          <key>CFBundleShortVersionString</key><string>${VERSION}</string>
+          <key>CFBundleVersion</key><string>${VERSION}</string>
+          <key>LSMinimumSystemVersion</key><string>11.0</string>
+          <key>NSHighResolutionCapable</key><true/>
+          </dict></plist>
+          PLIST
+          ditto -c -k --keepParent "$APP" "build/Krilvox-${VERSION}-macos-${{ matrix.arch }}.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-${{ matrix.arch }}
+          path: build/Krilvox-*-macos-${{ matrix.arch }}.zip
+
+  release:
+    if: github.event_name == 'workflow_dispatch' || github.ref_type == 'tag'
+    needs: [windows, linux, macos]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - name: Контрольные суммы
+        run: |
+          set -euo pipefail
+          cd artifacts
+          ls -la
+          sha256sum Krilvox-* > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      - name: Создать релиз
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          VERSION="${{ github.ref_type == 'tag' && github.ref_name || inputs.version }}"
+          VERSION="${VERSION#v}"
+          if [ -z "$VERSION" ]; then VERSION="0.1.0"; fi
+          TAG="v${VERSION}"
+          cat > notes.md <<EOF
+          ## Krilvox ${VERSION}
+
+          - **Windows (x64)** — полная версия: WireGuard, AmneziaWG 3.1, Xray, подписки, kill switch, системный трей.
+          - **Linux (x64)** — предварительная сборка интерфейса: сетевой слой (туннели, маршруты, kill switch) пока реализован только для Windows.
+          - **macOS (arm64, x64)** — предварительная сборка интерфейса: сетевой слой пока реализован только для Windows.
+
+          Контрольные суммы — в \`SHA256SUMS.txt\`.
+          EOF
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" artifacts/* --clobber
+          else
+            gh release create "$TAG" artifacts/* --title "Krilvox ${VERSION}" --notes-file notes.md
+          fi

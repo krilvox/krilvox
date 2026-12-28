@@ -1,0 +1,22 @@
+# сборка и релизы
+/dist/
+/build/
+*.exe
+*.zip
+*.tar.gz
+*.syso.bak
+
+# прежняя Rust-версия (заморожена, не участвует в сборке)
+/src/
+/target/
+/Cargo.toml
+/Cargo.lock
+/build.rs
+
+# локальное окружение
+/.remember/
+/.codegraph/
+/.ruff_cache/
+__pycache__/
+.DS_Store
+Thumbs.db
