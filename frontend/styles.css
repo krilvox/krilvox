@@ -808,6 +808,7 @@ textarea { width: 100%; resize: vertical; }
 .badge.primary { background: var(--select-bg); color: var(--accent-text); font-weight: 600; }
 
 /* Движки */
+.app-update-item { border-color: rgba(var(--accent-rgb), .28); }
 .engine-item { background: var(--surface); border: 1px solid var(--group-border); border-radius: 8px; padding: 8px 10px; margin-bottom: 8px; }
 .engine-head { display: flex; align-items: center; gap: 8px; }
 .engine-name { font-weight: 600; flex: 1 1 auto; }

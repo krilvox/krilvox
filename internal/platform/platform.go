@@ -352,3 +352,6 @@ func bigToIP(x *big.Int, v6 bool) (netip.Addr, bool) {
 func ErrorUnsupported() error {
 	return fmt.Errorf("сетевые функции доступны только в Windows 10/11")
 }
+
+// SetAutoStart включает или выключает автозапуск Krilvox при входе в систему.
+// Реализация зависит от ОС (Windows — HKCU\...\Run; остальные — заглушка).

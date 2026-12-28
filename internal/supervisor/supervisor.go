@@ -222,7 +222,9 @@ func (s *Supervisor) initialize() {
 		s.state.PlatformNote = "Сетевые функции доступны только в Windows 10/11. Здесь работает только просмотр и редактирование профилей."
 	}
 	s.state.KillSwitchSetting = s.settings.KillSwitch
+	s.state.AutoStartSetting = s.settings.AutoStart
 	s.state.ManifestURL = s.settings.ManifestURL
+	s.state.AppVersion = model.AppVersion
 	s.state.SelectedID = s.settings.SelectedID
 	s.state.Language = s.settings.Language
 	s.state.Theme = s.settings.Theme
@@ -250,10 +252,16 @@ func (s *Supervisor) StartBackground() {
 	}
 	s.state.Wsl = platform.ProbeWSL()
 	s.updateWslHostIP()
-	s.log("info", fmt.Sprintf("Krilvox 0.3.0 запущен (Go): профилей — %d, движок AWG/WG — встроен, Xray — %s",
+	if platform.IsSupported() {
+		if err := platform.SetAutoStart(s.settings.AutoStart); err != nil {
+			s.log("warn", "автозапуск: "+err.Error())
+		}
+	}
+	s.log("info", fmt.Sprintf("Krilvox %s запущен (Go): профилей — %d, движок AWG/WG — встроен, Xray — %s", model.AppVersion,
 		len(s.profiles), s.xrayStatus()))
 	s.refreshView()
 	s.refreshStaleSubscriptions()
+	s.checkAppUpdate(true)
 	go s.loop()
 }
 

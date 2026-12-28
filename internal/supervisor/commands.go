@@ -291,6 +291,29 @@ func (s *Supervisor) SetSettings(killSwitch bool, manifestURL string) {
 	})
 }
 
+// SetAutoStart включает/выключает автозапуск при входе в систему.
+func (s *Supervisor) SetAutoStart(enabled bool) {
+	s.do(func() {
+		if err := platform.SetAutoStart(enabled); err != nil {
+			s.log("error", "автозапуск: "+err.Error())
+			s.toast("error", "Автозапуск: "+err.Error())
+			s.refreshView()
+			return
+		}
+		s.settings.AutoStart = enabled
+		if err := s.store.SaveSettings(s.settings); err != nil {
+			s.log("error", "не удалось сохранить настройки: "+err.Error())
+		}
+		s.state.AutoStartSetting = enabled
+		if enabled {
+			s.toast("success", "Автозапуск включён")
+		} else {
+			s.toast("success", "Автозапуск выключен")
+		}
+		s.refreshView()
+	})
+}
+
 // SetUIPrefs сохраняет язык интерфейса, тему и акцентный цвет.
 func (s *Supervisor) SetUIPrefs(language, theme, accent string) {
 	s.do(func() {

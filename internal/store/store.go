@@ -97,6 +97,7 @@ func (p AppPaths) ConfigPath(meta model.ProfileMeta) string {
 
 type Settings struct {
 	KillSwitch  bool   `json:"kill_switch"`
+	AutoStart   bool   `json:"autostart,omitempty"`
 	ManifestURL string `json:"manifest_url"`
 	SelectedID  string `json:"selected_id,omitempty"`
 	Language    string `json:"language,omitempty"`

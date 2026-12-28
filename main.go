@@ -25,8 +25,11 @@ import (
 //go:embed all:frontend
 var frontendAssets embed.FS
 
-//go:embed assets/krilvox.ico
+//go:embed assets/krilvox.png
 var appIcon []byte
+
+//go:embed assets/icon_64.png
+var trayIcon []byte
 
 // KVService — сервис, доступный из JS: wails.Call.ByName("main.KVService.Method", ...).
 type KVService struct {
@@ -49,12 +52,22 @@ func (t *KVService) ImportContent(name, text string) { t.sup.ImportContent(name,
 func (t *KVService) SetSettings(killSwitch bool, manifestURL string) {
 	t.sup.SetSettings(killSwitch, manifestURL)
 }
+func (t *KVService) SetAutoStart(enabled bool) { t.sup.SetAutoStart(enabled) }
 func (t *KVService) SetUIPrefs(language, theme, accent string) {
 	t.sup.SetUIPrefs(language, theme, accent)
 }
 func (t *KVService) CheckUpdates()                  { t.sup.CheckUpdates() }
 func (t *KVService) InstallUpdate(component string) { t.sup.InstallUpdate(component) }
-func (t *KVService) CheckWSL()                      { t.sup.CheckWSL() }
+func (t *KVService) CheckAppUpdate()                { t.sup.CheckAppUpdate() }
+func (t *KVService) OpenReleasePage(url string) {
+	if !strings.HasPrefix(url, "https://github.com/krilvox/krilvox/") {
+		return
+	}
+	if t.app != nil && t.app.Browser != nil {
+		_ = t.app.Browser.OpenURL(url)
+	}
+}
+func (t *KVService) CheckWSL() { t.sup.CheckWSL() }
 func (t *KVService) AddSubscription(url, name string) {
 	t.sup.AddSubscription(url, name)
 }
@@ -139,7 +152,7 @@ func main() {
 		}
 	}
 	if hasArg(args, "--version") || hasArg(args, "-V") {
-		fmt.Println("Krilvox 0.3.0 (Go, Wails v3)")
+		fmt.Println("Krilvox " + model.AppVersion + " (Go, Wails v3)")
 		return
 	}
 	if hasArg(args, "--selftest") {
@@ -221,7 +234,7 @@ func main() {
 	})
 
 	tray := app.SystemTray.New()
-	tray.SetIcon(appIcon)
+	tray.SetIcon(trayIcon)
 	tray.SetTooltip("Krilvox")
 	trayMenu := app.NewMenu()
 	trayMenu.Add("Открыть Krilvox").OnClick(func(*application.Context) {

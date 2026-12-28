@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"krilvox/internal/model"
 	"krilvox/internal/store"
 )
 
@@ -55,7 +56,7 @@ func RequiredFiles(component string) []string {
 }
 
 type Manifest struct {
-	Schema     int                        `json:"schema"`
+	Schema     int                         `json:"schema"`
 	Components map[string]ComponentRelease `json:"components"`
 }
 
@@ -131,7 +132,7 @@ func DownloadFile(url, dest string) error {
 	if err != nil {
 		return err
 	}
-	req.Header.Set("User-Agent", "Krilvox/0.3")
+	req.Header.Set("User-Agent", "Krilvox/"+model.AppVersion)
 	resp, err := httpClient.Do(req)
 	if err != nil {
 		return err

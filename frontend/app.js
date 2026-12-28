@@ -44,6 +44,16 @@ const BACKEND_PATTERNS_EN = [
   [/^не удалось разрешить маски хостов: (.+)$/, "Failed to resolve host masks: $1"],
   [/^«(.+)»: не разрешились маски хостов: (.+)$/, "“$1”: host masks failed to resolve: $2"],
   [/^нужны права администратора.*$/, "Administrator rights required: restart Krilvox as administrator"],
+  [/^Проверка обновлений Krilvox…$/, "Checking for Krilvox updates…"],
+  [/^Доступна версия (.+)$/, "Version $1 available"],
+  [/^Установлена последняя версия \((.+)\)$/, "You are on the latest version ($1)"],
+  [/^Доступно обновление Krilvox (.+)$/, "Krilvox update $1 available"],
+  [/^Установлена последняя версия Krilvox$/, "You are on the latest Krilvox version"],
+  [/^Обновление Krilvox: (.*)$/, "Krilvox update: $1"],
+  [/^Ошибка: (.*)$/, "Error: $1"],
+  [/^Автозапуск включён$/, "Startup enabled"],
+  [/^Автозапуск выключен$/, "Startup disabled"],
+  [/^Автозапуск: (.*)$/, "Startup: $1"],
 ];
 
 function locBackend(s) {
@@ -1011,6 +1021,19 @@ function renderRoutesModal() {
 
 function renderEnginesModal() {
   const engines = state.engines || [];
+  const appStatus = state.appUpdateStatus ? locBackend(state.appUpdateStatus) : t("appUpdate.hint");
+  const appBlock = `<div class="engine-item app-update-item">
+    <div class="engine-head">
+      <span class="engine-name">Krilvox</span>
+      <span class="hint">${esc(state.appVersion || "")}</span>
+      ${state.updateAvailable && state.latestVersion ? `<span class="badge primary">${esc(t("appUpdate.available", { v: state.latestVersion }))}</span>` : ""}
+    </div>
+    <div class="engine-note">${esc(appStatus)}</div>
+    <div class="sub-actions">
+      <button class="btn small" data-action="app-update-check" ${state.appUpdateBusy ? "disabled" : ""}>${esc(t("appUpdate.check"))}</button>
+      ${state.updateAvailable && (state.releaseDownloadUrl || state.releaseUrl) ? `<button class="btn small primary" data-action="app-update-download">${esc(t("appUpdate.download"))}</button>` : ""}
+    </div>
+  </div>`;
   const items = engines.map((e) => `
     <div class="engine-item">
       <div class="engine-head">
@@ -1026,7 +1049,8 @@ function renderEnginesModal() {
       </div>
     </div>`).join("");
   const body = `
-    <div style="display:flex;gap:8px;align-items:center;margin-bottom:10px;flex-wrap:wrap">
+    ${appBlock}
+    <div style="display:flex;gap:8px;align-items:center;margin:12px 0 10px;flex-wrap:wrap">
       <button class="btn small" data-action="engines-check" ${state.updateBusy ? "disabled" : ""}>${esc(t("engines.check"))}</button>
       <span class="hint">${esc(state.updateStatus ? locBackend(state.updateStatus) : t("engines.manifestHint"))}</span>
     </div>
@@ -1054,6 +1078,10 @@ function renderSettingsModal() {
     ${state.platformNote ? `<div class="field-row"><div class="flabel"></div><div class="fcontrol hint">${esc(locBackend(state.platformNote))}</div></div>` : ""}
     <div class="field-row"><div class="flabel">Kill Switch</div><div class="fcontrol"><label class="check-label"><input type="checkbox" data-field="killSwitch" ${f.killSwitch ? "checked" : ""}> ${esc(t("settings.killSwitch"))}</label>
       <div class="hint check-hint">${esc(state.killSwitchActive ? t("settings.ksActive") : t("settings.ksInactive"))}${state.killSwitchError ? ` · ${esc(t("settings.ksError", { err: state.killSwitchError }))}` : ""}</div>
+    </div></div>
+    <div class="field-row"><div class="flabel">${esc(t("settings.autostart"))}</div><div class="fcontrol">
+      <label class="check-label"><input type="checkbox" data-field="autoStart" ${f.autoStart ? "checked" : ""} ${state.supported ? "" : "disabled"}> ${esc(t("settings.autostartLabel"))}</label>
+      <div class="hint check-hint">${esc(state.supported ? t("settings.autostartHint") : t("settings.autostartWinOnly"))}</div>
     </div></div>
     <div class="field-row"><div class="flabel">${esc(t("settings.manifest"))}</div><div class="fcontrol"><input type="text" data-field="manifestUrl" value="${esc(f.manifestUrl)}" placeholder="${esc(t("settings.manifestPh"))}" style="width:100%"></div></div>
     <div class="field-row"><div class="flabel">WSL2</div><div class="fcontrol">
@@ -1251,7 +1279,7 @@ async function doAction(action, value, el) {
       openModal({ type: "engines" });
       break;
     case "open-settings":
-      openModal({ type: "settings", form: { killSwitch: !!(state && state.killSwitchSetting), manifestUrl: (state && state.manifestUrl) || "" } });
+      openModal({ type: "settings", form: { killSwitch: !!(state && state.killSwitchSetting), autoStart: !!(state && state.autoStartSetting), manifestUrl: (state && state.manifestUrl) || "" } });
       break;
     case "open-details":
       openModal({ type: "details" });
@@ -1301,6 +1329,14 @@ async function doAction(action, value, el) {
     case "engines-check":
       call("CheckUpdates");
       break;
+    case "app-update-check":
+      call("CheckAppUpdate");
+      break;
+    case "app-update-download": {
+      const url = state && (state.releaseDownloadUrl || state.releaseUrl);
+      if (url) call("OpenReleasePage", url);
+      break;
+    }
     case "engine-update":
       call("InstallUpdate", value);
       break;
@@ -1335,6 +1371,7 @@ async function doAction(action, value, el) {
       if (!modal) break;
       const f = modal.form;
       call("SetSettings", !!f.killSwitch, (f.manifestUrl || "").trim());
+      if (!!f.autoStart !== !!(state && state.autoStartSetting)) call("SetAutoStart", !!f.autoStart);
       const commit = { ...prefs };
       modal.origPrefs = null;
       pendingPrefs = true;

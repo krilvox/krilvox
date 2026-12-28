@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -15,6 +16,7 @@ import (
 	"unicode/utf16"
 
 	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/registry"
 
 	"github.com/amnezia-vpn/amneziawg-windows/v3/tunnel/winipcfg"
 
@@ -407,4 +409,29 @@ func KillOrphanXray(dir string) {
 	script := fmt.Sprintf("Get-CimInstance Win32_Process -Filter \"Name='xray.exe'\" -ErrorAction SilentlyContinue | "+
 		"Where-Object { $_.ExecutablePath -like '%s' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }; exit 0", pattern)
 	_, _ = runPS(script)
+}
+
+const autoStartValueName = "Krilvox"
+
+// SetAutoStart пишет/удаляет значение в HKCU\Software\Microsoft\Windows\CurrentVersion\Run.
+func SetAutoStart(enabled bool) error {
+	key, _, err := registry.CreateKey(registry.CURRENT_USER, `Software\Microsoft\Windows\CurrentVersion\Run`, registry.SET_VALUE|registry.QUERY_VALUE)
+	if err != nil {
+		return err
+	}
+	defer key.Close()
+	if !enabled {
+		if err := key.DeleteValue(autoStartValueName); err != nil && !errors.Is(err, registry.ErrNotExist) {
+			return err
+		}
+		return nil
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	if resolved, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = resolved
+	}
+	return key.SetStringValue(autoStartValueName, `"`+exe+`"`)
 }
