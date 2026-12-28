@@ -100,7 +100,8 @@ function langFlag(lang) {
 function applyPrefs() {
   uiLang = prefs.language;
   document.documentElement.dataset.theme = prefs.theme;
-  document.documentElement.dataset.accent = prefs.accent;
+  prefs.accent = "red";
+  document.documentElement.dataset.accent = "red";
   document.documentElement.lang = prefs.language;
   const langBtn = $("#btn-lang");
   if (langBtn) langBtn.innerHTML = langFlag(prefs.language);
@@ -116,7 +117,7 @@ function setPrefs(patch, persist = true) {
   prefs = {
     language: LANGS.includes(next.language) ? next.language : prefs.language,
     theme: THEMES.includes(next.theme) ? next.theme : prefs.theme,
-    accent: ACCENTS.includes(next.accent) ? next.accent : prefs.accent,
+    accent: "red",
   };
   applyPrefs();
   savePrefs();
@@ -143,7 +144,7 @@ function syncPrefsFromState(st) {
   const next = {
     language: LANGS.includes(st.language) ? st.language : prefs.language,
     theme: THEMES.includes(st.theme) ? st.theme : prefs.theme,
-    accent: ACCENTS.includes(st.accent) ? st.accent : prefs.accent,
+    accent: "red",
   };
   if (next.language === prefs.language && next.theme === prefs.theme && next.accent === prefs.accent) return;
   prefs = next;
@@ -1048,10 +1049,6 @@ function renderSettingsModal() {
     <div class="group-title">${esc(t("settings.interface"))}</div>
     <div class="field-row"><div class="flabel">${esc(t("settings.language"))}</div><div class="fcontrol">${prefSelect("language", prefs.language, [["ru", "Русский"], ["en", "English"]])}</div></div>
     <div class="field-row"><div class="flabel">${esc(t("settings.theme"))}</div><div class="fcontrol">${prefSelect("theme", prefs.theme, [["light", t("settings.themeLight")], ["dark", t("settings.themeDark")]])}</div></div>
-    <div class="field-row"><div class="flabel">${esc(t("settings.accent"))}</div><div class="fcontrol">${prefSelect("accent", prefs.accent, [
-      ["red", t("settings.accentRed")], ["blue", t("settings.accentBlue")], ["green", t("settings.accentGreen")],
-      ["purple", t("settings.accentPurple")], ["orange", t("settings.accentOrange")],
-    ])}</div></div>
     <div class="group-title" style="margin-top:12px">${esc(t("settings.network"))}</div>
     <div class="field-row"><div class="flabel">${esc(t("settings.rights"))}</div><div class="fcontrol">${state.admin ? `<span class="status-line ok">${esc(t("settings.admin"))}</span>` : `<span class="status-line warn">${esc(t("settings.notAdmin"))}</span>`}</div></div>
     ${state.platformNote ? `<div class="field-row"><div class="flabel"></div><div class="fcontrol hint">${esc(locBackend(state.platformNote))}</div></div>` : ""}
