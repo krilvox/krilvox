@@ -65,16 +65,24 @@ jobs:
           $env:GOOS = "windows"
           $env:GOARCH = "amd64"
           go build -tags production -ldflags "-H windowsgui -s -w" -o dist/Krilvox-win64/Krilvox.exe .
-      - name: Упаковать
+      - name: Установщик (NSIS)
         shell: pwsh
         run: |
           $version = "${{ github.ref_type == 'tag' && github.ref_name || inputs.version }}".TrimStart("v")
           if ([string]::IsNullOrEmpty($version)) { $version = "0.3.0" }
-          Copy-Item dist/Krilvox-win64/Krilvox.exe "dist/Krilvox-$version-win64.exe" -Force
+          $makensis = "C:\Program Files (x86)\NSIS\makensis.exe"
+          if (-not (Test-Path $makensis)) {
+            choco install nsis -y --no-progress
+          }
+          Push-Location packaging/win
+          & $makensis "/DVERSION=$version" installer.nsi
+          $code = $LASTEXITCODE
+          Pop-Location
+          if ($code -ne 0) { exit $code }
       - uses: actions/upload-artifact@v4
         with:
           name: windows
-          path: dist/Krilvox-*-win64.exe
+          path: dist/Krilvox-*-win64-setup.exe
 
   linux:
     needs: test
@@ -222,13 +230,17 @@ jobs:
           cat > notes.md <<EOF
           ## Krilvox ${VERSION}
 
-          - **Windows (x64)** — один файл \`Krilvox-${VERSION}-win64.exe\`: WireGuard, AmneziaWG 3.1, Xray, подписки, kill switch, системный трей. Движки (Xray, wintun) внутри exe — распаковка не нужна, запускайте сразу.
+          - **Windows (x64)** — установщик \`Krilvox-${VERSION}-win64-setup.exe\`: WireGuard, AmneziaWG 3.1, Xray, подписки, kill switch, системный трей. Ставит в Program Files, создаёт ярлыки и деинсталлятор; движки (Xray, wintun) внутри exe.
           - **Linux (x64)** — предварительная сборка интерфейса: сетевой слой (туннели, маршруты, kill switch) пока реализован только для Windows.
           - **macOS (arm64, x64)** — предварительная сборка интерфейса (\`.dmg\`): сетевой слой пока реализован только для Windows.
 
           Контрольные суммы — в \`SHA256SUMS.txt\`.
           EOF
           if gh release view "$TAG" >/dev/null 2>&1; then
+            # убираем устаревшие ассеты, которых нет в новой сборке
+            for f in $(gh release view "$TAG" --json assets --jq '.assets[].name'); do
+              if [ ! -f "artifacts/$f" ]; then gh release delete-asset "$TAG" "$f" -y || true; fi
+            done
             gh release upload "$TAG" artifacts/* --clobber
           else
             gh release create "$TAG" artifacts/* --title "Krilvox ${VERSION}" --notes-file notes.md
