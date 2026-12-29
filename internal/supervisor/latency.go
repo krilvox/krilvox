@@ -3,6 +3,7 @@ package supervisor
 import (
 	"net"
 	"os"
+	"regexp"
 	"strconv"
 	"sync"
 	"time"
@@ -45,8 +46,31 @@ func (t latencyTarget) measure() int {
 		if ms := probeICMP(t.host); ms > 0 {
 			return ms
 		}
+		if ms := probeSystemPing(t.host); ms > 0 {
+			return ms
+		}
 	}
 	return probeTCP(t.host, t.port)
+}
+
+var pingTimeRe = regexp.MustCompile(`(?i)[=<]\s*(\d+)\s*(?:ms|мс)`)
+
+// probeSystemPing — фолбэк через системный ping (работает без прав на raw-сокет
+// и повторяет поведение обычного ping в Windows/Linux/macOS).
+func probeSystemPing(host string) int {
+	out, err := runPingCommand(host)
+	if err != nil && len(out) == 0 {
+		return 0
+	}
+	m := pingTimeRe.FindSubmatch(out)
+	if len(m) < 2 {
+		return 0
+	}
+	ms, err := strconv.Atoi(string(m[1]))
+	if err != nil || ms <= 0 {
+		return 0
+	}
+	return ms
 }
 
 // probeLatencies измеряет задержку до серверов профилей в фоне.

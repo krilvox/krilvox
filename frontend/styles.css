@@ -547,15 +547,22 @@ input[type="text"], input[type="password"], textarea, .editable {
 }
 .map-dot {
   position: absolute;
-  left: 61%;
-  top: 39%;
   width: 7px;
   height: 7px;
   margin: -3.5px 0 0 -3.5px;
   border-radius: 50%;
+  opacity: 0;
+  animation: mapFade 7s ease-in-out infinite both;
+  animation-delay: var(--d, 0s);
+}
+.map-dot i {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
   background: var(--accent);
   box-shadow: 0 0 10px rgba(var(--accent-rgb), .95), 0 0 22px rgba(var(--accent-rgb), .55);
   animation: mapPulse 1.8s ease-in-out infinite;
+  animation-delay: var(--d, 0s);
 }
 .map-dot::after {
   content: "";
@@ -563,8 +570,10 @@ input[type="text"], input[type="password"], textarea, .editable {
   inset: -3px;
   border-radius: 50%;
   border: 1.5px solid var(--accent);
-  animation: mapRing 2.2s ease-out infinite;
+  animation: mapRing 2.4s ease-out infinite;
+  animation-delay: var(--d, 0s);
 }
+@keyframes mapFade { 0%, 100% { opacity: 0; } 15%, 70% { opacity: 1; } }
 @keyframes mapPulse { 0%, 100% { transform: scale(1); opacity: 1; } 50% { transform: scale(1.25); opacity: .72; } }
 @keyframes mapRing { 0% { transform: scale(.7); opacity: .85; } 100% { transform: scale(4.2); opacity: 0; } }
 .hero-inner {
@@ -649,6 +658,9 @@ input[type="text"], input[type="password"], textarea, .editable {
 .icon-ghost { transition: background-color .16s ease, color .16s ease, transform .1s ease; }
 .icon-ghost:hover { background: var(--hover-bg); color: var(--text); }
 .icon-ghost:active { transform: scale(.93); }
+.icon-ghost.fav-hero.on { color: var(--amber); }
+.icon-ghost.fav-hero.on:hover { color: var(--amber); background: rgba(226, 179, 60, .12); }
+.icon-ghost.danger-ghost:hover { color: var(--danger-text); background: var(--danger-soft); }
 
 .alerts {
   flex: 0 0 auto;
@@ -984,7 +996,7 @@ textarea { width: 100%; resize: vertical; }
 .toast.warning { border-color: var(--warn-border); color: var(--amber); }
 
 html[data-theme="light"] .hero-map::before { opacity: .32; filter: brightness(0); }
-html[data-theme="light"] .map-dot { box-shadow: 0 0 8px rgba(var(--accent-rgb), .7); }
+html[data-theme="light"] .map-dot i { box-shadow: 0 0 8px rgba(var(--accent-rgb), .7); }
 html[data-theme="light"] .hero-badge {
   background: radial-gradient(circle at 50% 42%, #ffffff, #f1f3f6 72%);
   border-color: var(--card-border);
@@ -994,12 +1006,18 @@ html[data-theme="light"] .hero-card { background: linear-gradient(180deg, #fffff
 html[data-theme="light"] .hero-status.ok { color: var(--green); }
 
 /* ---------- Тест скорости и «О программе» ---------- */
-.ping-btn { gap: 5px; padding: 0 12px; margin-left: 2px; }
-.ping-btn svg { display: block; transform-origin: 50% 50%; }
+.ping-btn { gap: 6px; padding: 0 12px; margin-left: 2px; }
 .ping-btn .ping-val { font-variant-numeric: tabular-nums; opacity: .85; }
-.ping-btn.busy { opacity: .55; pointer-events: none; }
-.ping-btn.busy svg { animation: spin 0.9s linear infinite; }
-@keyframes spin { to { transform: rotate(360deg); } }
+.ping-btn.busy { opacity: .7; pointer-events: none; }
+.ping-dot {
+  width: 6px; height: 6px; border-radius: 50%; background: currentColor; display: inline-block; flex: 0 0 auto;
+  animation: pingBlink 1.5s ease-in-out infinite;
+}
+.ping-btn.busy .ping-dot { animation-duration: .55s; }
+@keyframes pingBlink {
+  0%, 100% { opacity: 1; box-shadow: 0 0 0 0 rgba(var(--accent-rgb), .55); }
+  50% { opacity: .35; box-shadow: 0 0 8px 1px rgba(var(--accent-rgb), .75); }
+}
 
 .view-about { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; overflow-y: auto; overscroll-behavior: contain; }
 .about-panel { display: flex; flex-direction: column; gap: 10px; max-width: 760px; }

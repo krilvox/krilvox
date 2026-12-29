@@ -114,6 +114,15 @@ function toggleFav(id) {
   if (isFav(id)) listView.favorites = listView.favorites.filter((x) => x !== id);
   else listView.favorites = [...listView.favorites, id];
   saveView();
+  const fav = isFav(id);
+  const title = t(fav ? "list.unfav" : "list.fav");
+  document.querySelectorAll('.fav-hero[data-value="' + CSS.escape(id) + '"]').forEach((b) => {
+    b.classList.toggle("on", fav);
+    b.title = title;
+    b.setAttribute("aria-label", title);
+    const path = b.querySelector("path");
+    if (path) path.setAttribute("fill", fav ? "currentColor" : "none");
+  });
   renderList();
 }
 
@@ -403,15 +412,10 @@ function tunnelRowHtml(p) {
   const st = p.status || "disconnected";
   const dot = st === "connected" || st === "connecting" || st === "error" ? `<i class="row-dot ${esc(st)}"></i>` : "";
   const icon = parts.flag ? flagImg(parts.flag) : parts.icon ? `<span class="flag-emoji">${esc(parts.icon)}</span>` : `<img src="shield.png" alt="" />`;
-  const fav = isFav(p.id);
-  const favTitle = t(fav ? "list.unfav" : "list.fav");
   return `<div class="tunnel-row ${p.id === state.selectedId ? "selected" : ""} st-${esc(st)}" data-action="select" data-value="${esc(p.id)}" title="${esc(p.name)}">
     <span class="row-flag">${icon}${dot}</span>
     <span class="name">${renderWithFlags(parts.label)}</span>
     ${latencyMeta(p)}
-    <button class="fav-btn ${fav ? "on" : ""}" data-action="toggle-fav" data-value="${esc(p.id)}" title="${esc(favTitle)}" aria-label="${esc(favTitle)}">
-      <svg viewBox="0 0 20 20" width="12" height="12" fill="${fav ? "currentColor" : "none"}" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M10 2.6l2.24 4.54 5.01.73-3.63 3.53.86 5-4.48-2.36-4.48 2.36.86-5L2.75 7.87l5.01-.73L10 2.6Z"/></svg>
-    </button>
   </div>`;
 }
 
@@ -535,6 +539,17 @@ function heroStatusClass(st) {
   return "idle";
 }
 
+const MAP_DOTS = [
+  [55, 30, 0],
+  [61, 36, 0.9],
+  [65, 50, 1.8],
+  [73, 40, 2.7],
+  [78, 56, 3.6],
+  [84, 44, 4.5],
+  [82, 72, 5.4],
+  [54, 58, 6.3],
+];
+
 function heroCard(p) {
   const st = p.status || "disconnected";
   const cls = heroStatusClass(st);
@@ -546,8 +561,9 @@ function heroCard(p) {
   } else {
     btn = `<button class="hero-btn primary" data-action="connect" data-value="${esc(p.id)}">${esc(t("common.connect"))}</button>`;
   }
+  const mapDots = MAP_DOTS.map(([x, y, d]) => `<span class="map-dot" style="left:${x}%;top:${y}%;--d:${d}s"><i></i></span>`).join("");
   return `<section class="card hero-card">
-    <div class="hero-map" aria-hidden="true"><span class="map-dot"></span></div>
+    <div class="hero-map" aria-hidden="true">${mapDots}</div>
     <div class="hero-inner">
       <div class="hero-badge"><img src="shield.png" alt="" /></div>
       <div class="hero-info">
@@ -556,14 +572,24 @@ function heroCard(p) {
         <div class="hero-sub">${esc(profileServer(p))}</div>
         <div class="hero-actions">
           ${btn}
+          ${(() => {
+            const fav = isFav(p.id);
+            const favTitle = t(fav ? "list.unfav" : "list.fav");
+            return `<button class="icon-ghost fav-hero ${fav ? "on" : ""}" data-action="toggle-fav" data-value="${esc(p.id)}" title="${esc(favTitle)}" aria-label="${esc(favTitle)}">
+              <svg viewBox="0 0 20 20" width="16" height="16" fill="${fav ? "currentColor" : "none"}" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M10 2.6l2.24 4.54 5.01.73-3.63 3.53.86 5-4.48-2.36-4.48 2.36.86-5L2.75 7.87l5.01-.73L10 2.6Z"/></svg>
+            </button>`;
+          })()}
           <button class="icon-ghost" data-action="edit-selected" title="${esc(t("common.edit"))}" aria-label="${esc(t("common.edit"))}">
             <svg viewBox="0 0 20 20" width="16" height="16" fill="none"><path d="M12.6 3.9l3.5 3.5-8.6 8.6-4 .5.5-4 8.6-8.6Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>
+          </button>
+          <button class="icon-ghost danger-ghost" data-action="delete-selected" title="${esc(t("tip.delete"))}" aria-label="${esc(t("tip.delete"))}">
+            <svg viewBox="0 0 20 20" width="16" height="16" fill="none"><path d="M4 6h12M8 6V4.2h4V6M5.6 6l.7 10h7.4l.7-10M8.4 8.8v4.8M11.6 8.8v4.8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
           </button>
           <button class="icon-ghost" data-action="open-details" title="${esc(t("details.open"))}" aria-label="${esc(t("details.open"))}">
             <svg viewBox="0 0 20 20" width="16" height="16" fill="none"><circle cx="10" cy="10" r="7" stroke="currentColor" stroke-width="1.6"/><path d="M10 9v4.5M10 6.4v.2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
           </button>
           <button class="hero-btn outline ping-btn" data-action="ping" data-value="${esc(p.id)}" title="${esc(t("hero.ping"))}">
-            <svg viewBox="0 0 20 20" width="14" height="14" fill="none" aria-hidden="true"><path d="M3.5 13.5a9 9 0 0 1 13 0M6.3 11a5 5 0 0 1 7.4 0M9 8.6a1.6 1.6 0 0 1 2 0" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><circle cx="10" cy="14.8" r="1.2" fill="currentColor"/></svg>
+            <i class="ping-dot" aria-hidden="true"></i>
             <span>${esc(t("hero.ping"))}</span>${p.latencyMs ? `<span class="ping-val">${esc(p.latencyMs)} ms</span>` : ""}
           </button>
         </div>
@@ -1337,9 +1363,7 @@ function renderSettingsModal() {
     <div class="field-row"><div class="flabel">${esc(t("settings.manifest"))}</div><div class="fcontrol"><input type="text" data-field="manifestUrl" value="${esc(f.manifestUrl)}" placeholder="${esc(t("settings.manifestPh"))}" style="width:100%"></div></div>
     <div class="group-title" style="margin-top:12px">${esc(t("settings.tunnelActions"))}</div>
     <div class="field-row"><div class="flabel">${esc(t("settings.selectedTunnel"))}</div><div class="fcontrol settings-actions">
-      <button class="btn small" data-action="edit-selected" ${state.selectedId ? "" : "disabled"}>${esc(t("common.edit"))}</button>
       <button class="btn small" data-action="import-file">${esc(t("tip.import"))}</button>
-      <button class="btn small danger" data-action="delete-selected" ${state.selectedId ? "" : "disabled"}>${esc(t("common.delete"))}</button>
     </div></div>
     <div class="field-row"><div class="flabel"></div><div class="fcontrol"><button class="btn small danger" data-action="disconnect-all" ${state.connectedAny ? "" : "disabled"}>${esc(t("settings.disconnectAll"))}</button></div></div>
   </div>`;
