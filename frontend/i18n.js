@@ -268,6 +268,8 @@ export const I18N = {
     "settings.manifest": "Манифест",
     "settings.manifestPh": "https://…/manifest.json или путь к файлу",
     "settings.disconnectAll": "Отключить все туннели",
+    "settings.tunnelActions": "Туннель",
+    "settings.selectedTunnel": "Выбранный туннель",
 
     "dialog.importTitle": "Импорт конфигурации",
     "dialog.filtersConfig": "Конфигурации",
@@ -543,6 +545,8 @@ export const I18N = {
     "settings.manifest": "Manifest",
     "settings.manifestPh": "https://…/manifest.json or file path",
     "settings.disconnectAll": "Disconnect all tunnels",
+    "settings.tunnelActions": "Tunnel",
+    "settings.selectedTunnel": "Selected tunnel",
 
     "dialog.importTitle": "Import configuration",
     "dialog.filtersConfig": "Configuration files",

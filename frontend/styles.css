@@ -925,6 +925,7 @@ textarea { width: 100%; resize: vertical; }
 .sub-item > .sub-actions { border-top: 1px solid var(--divider-soft); padding-top: 7px; margin-top: 8px; }
 
 .check-hint { padding-left: 19px; }
+.settings-actions { display: flex; gap: 6px; flex-wrap: wrap; }
 
 /* Маршруты */
 .route-table-wrap { border: 1px solid var(--group-border); border-radius: 8px; overflow: hidden; }

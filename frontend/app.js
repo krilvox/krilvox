@@ -1337,6 +1337,12 @@ function renderSettingsModal() {
       <div class="hint check-hint">${esc(state.supported ? t("settings.autostartHint") : t("settings.autostartWinOnly"))}</div>
     </div></div>
     <div class="field-row"><div class="flabel">${esc(t("settings.manifest"))}</div><div class="fcontrol"><input type="text" data-field="manifestUrl" value="${esc(f.manifestUrl)}" placeholder="${esc(t("settings.manifestPh"))}" style="width:100%"></div></div>
+    <div class="group-title" style="margin-top:12px">${esc(t("settings.tunnelActions"))}</div>
+    <div class="field-row"><div class="flabel">${esc(t("settings.selectedTunnel"))}</div><div class="fcontrol settings-actions">
+      <button class="btn small" data-action="edit-selected" ${state.selectedId ? "" : "disabled"}>${esc(t("common.edit"))}</button>
+      <button class="btn small" data-action="import-file">${esc(t("tip.import"))}</button>
+      <button class="btn small danger" data-action="delete-selected" ${state.selectedId ? "" : "disabled"}>${esc(t("common.delete"))}</button>
+    </div></div>
     <div class="field-row"><div class="flabel"></div><div class="fcontrol"><button class="btn small danger" data-action="disconnect-all" ${state.connectedAny ? "" : "disabled"}>${esc(t("settings.disconnectAll"))}</button></div></div>
   `;
   const foot = `<button class="btn" data-action="modal-close">${esc(t("common.close"))}</button><button class="btn primary" data-action="settings-save">${esc(t("common.save"))}</button>`;
@@ -1599,6 +1605,7 @@ async function doAction(action, value, el) {
       saveEditor();
       break;
     case "import-file":
+      if (modal) closeModal();
       importFileDialog();
       break;
     case "open-add-subscription":
