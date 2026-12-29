@@ -8,9 +8,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Версия релиза без префикса v (например 0.3.0)'
+        description: 'Версия релиза без префикса v (например 0.4.0)'
         required: true
-        default: '0.3.0'
+        default: '0.4.0'
 
 permissions:
   contents: read
@@ -69,7 +69,7 @@ jobs:
         shell: pwsh
         run: |
           $version = "${{ github.ref_type == 'tag' && github.ref_name || inputs.version }}".TrimStart("v")
-          if ([string]::IsNullOrEmpty($version)) { $version = "0.3.0" }
+          if ([string]::IsNullOrEmpty($version)) { $version = "0.4.0" }
           $makensis = "C:\Program Files (x86)\NSIS\makensis.exe"
           if (-not (Test-Path $makensis)) {
             choco install nsis -y --no-progress
@@ -119,7 +119,7 @@ jobs:
           set -euo pipefail
           VERSION="${{ github.ref_type == 'tag' && github.ref_name || inputs.version }}"
           VERSION="${VERSION#v}"
-          if [ -z "$VERSION" ]; then VERSION="0.3.0"; fi
+          if [ -z "$VERSION" ]; then VERSION="0.4.0"; fi
           cp dist/Krilvox-linux-amd64/Krilvox "dist/Krilvox-${VERSION}-linux-amd64"
           chmod +x "dist/Krilvox-${VERSION}-linux-amd64"
       - uses: actions/upload-artifact@v4
@@ -142,7 +142,7 @@ jobs:
           set -euo pipefail
           VERSION="${{ github.ref_type == 'tag' && github.ref_name || inputs.version }}"
           VERSION="${VERSION#v}"
-          if [ -z "$VERSION" ]; then VERSION="0.3.0"; fi
+          if [ -z "$VERSION" ]; then VERSION="0.4.0"; fi
 
           mkdir -p build/icon.iconset
           mk() { sips -z "$1" "$1" assets/krilvox.png --out "build/icon.iconset/$2" >/dev/null; }
@@ -230,11 +230,16 @@ jobs:
           set -euo pipefail
           VERSION="${{ github.ref_type == 'tag' && github.ref_name || inputs.version }}"
           VERSION="${VERSION#v}"
-          if [ -z "$VERSION" ]; then VERSION="0.3.0"; fi
+          if [ -z "$VERSION" ]; then VERSION="0.4.0"; fi
           TAG="v${VERSION}"
           cat > notes.md <<EOF
           ## Krilvox ${VERSION}
 
+          - **Своя панель заголовка** с кнопками окна, настройки в правом верхнем углу; все действия — в окне настроек.
+          - **Поиск, фильтры и избранное** в списке туннелей: рабочие / не рабочие / избранное, сортировка по пингу, имени и статусу.
+          - **Ping для WireGuard и AmneziaWG** (ICMP) и кнопка мгновенной проверки пинга.
+          - **Подсказка на графике скорости** при наведении и **Speedtest** (Cloudflare).
+          - **Вкладка «О программе»**, анимации и спецэффекты нажатий, карта во всю карточку с пульсирующей точкой в тёмной и светлой темах.
           - **Windows (x64)** — установщик \`Krilvox-${VERSION}-win64-setup.exe\`: WireGuard, AmneziaWG 3.1, Xray, подписки, kill switch, системный трей. Ставит в Program Files, создаёт ярлыки и деинсталлятор; движки (Xray, wintun) внутри exe.
           - **Linux (x64)** — предварительная сборка интерфейса: сетевой слой (туннели, маршруты, kill switch) пока реализован только для Windows.
           - **macOS (arm64, x64)** — предварительная сборка интерфейса (\`.dmg\`): сетевой слой пока реализован только для Windows.
@@ -271,7 +276,7 @@ jobs:
           set -euo pipefail
           VERSION="${{ github.ref_type == 'tag' && github.ref_name || inputs.version }}"
           VERSION="${VERSION#v}"
-          if [ -z "$VERSION" ]; then VERSION="0.3.0"; fi
+          if [ -z "$VERSION" ]; then VERSION="0.4.0"; fi
           TAG="v${VERSION}"
           cd artifacts
           ls -la

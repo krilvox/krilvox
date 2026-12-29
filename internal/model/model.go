@@ -4,7 +4,7 @@ package model
 import "strings"
 
 // AppVersion — версия приложения (синхронизируется с тегом релиза).
-const AppVersion = "0.3.0"
+const AppVersion = "0.4.0"
 
 type EngineKind string
 
