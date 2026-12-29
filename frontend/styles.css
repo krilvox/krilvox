@@ -456,7 +456,6 @@ input[type="text"], input[type="password"], textarea, .editable {
 .add-button:hover, .add-button.open { background: var(--btn-hover-bg); border-color: var(--btn-hover-border); }
 .plus-ico { width: 15px; height: 15px; color: var(--muted); flex: 0 0 auto; }
 .add-button span#add-label { flex: 1 1 auto; text-align: left; }
-.side-tools { display: flex; align-items: center; justify-content: flex-end; gap: 2px; opacity: .78; }
 .tool-btn {
   min-width: 28px;
   height: 28px;
@@ -480,6 +479,8 @@ input[type="text"], input[type="password"], textarea, .editable {
 .tool-btn svg { display: block; }
 .flag-svg { border-radius: 2.5px; overflow: hidden; box-shadow: 0 0 0 1px rgba(255, 255, 255, .08); }
 #btn-lang { padding: 0 5px; }
+#btn-lang .flag-svg { width: 17px; height: 11px; }
+.titlebar #btn-delete:disabled { color: var(--disabled-text); background: transparent; cursor: default; opacity: .55; }
 
 /* ---------- Основная область ---------- */
 .main {
