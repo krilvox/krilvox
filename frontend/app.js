@@ -553,25 +553,22 @@ const MAP_DOTS = [
 function heroCard(p) {
   const st = p.status || "disconnected";
   const cls = heroStatusClass(st);
-  let btn;
-  if (st === "connected") {
-    btn = `<button class="hero-btn outline" data-action="disconnect" data-value="${esc(p.id)}">${esc(t("common.disconnect"))}</button>`;
-  } else if (st === "connecting" || st === "disconnecting") {
-    btn = `<button class="hero-btn outline" disabled>${esc(st === "connecting" ? t("common.connecting") : t("common.disconnecting"))}</button>`;
-  } else {
-    btn = `<button class="hero-btn primary" data-action="connect" data-value="${esc(p.id)}">${esc(t("common.connect"))}</button>`;
-  }
+  const busy = st === "connecting" || st === "disconnecting";
+  const powerLabel = st === "connected" ? t("common.disconnect") : busy ? (st === "connecting" ? t("common.connecting") : t("common.disconnecting")) : t("common.connect");
+  const powerAction = st === "connected" ? "disconnect" : "connect";
   const mapDots = MAP_DOTS.map(([x, y, d]) => `<span class="map-dot" style="left:${x}%;top:${y}%;--d:${d}s"><i></i></span>`).join("");
   return `<section class="card hero-card">
     <div class="hero-map" aria-hidden="true">${mapDots}</div>
     <div class="hero-inner">
-      <div class="hero-badge"><img src="shield.png" alt="" /></div>
+      <button class="hero-badge hero-power st-${esc(st)} ${busy ? "busy" : ""}" ${busy ? "disabled" : `data-action="${powerAction}" data-value="${esc(p.id)}"`} title="${esc(powerLabel)}" aria-label="${esc(powerLabel)}">
+        <span class="power-aura" aria-hidden="true"></span>
+        <img src="shield.png" alt="" />
+      </button>
       <div class="hero-info">
         <div class="hero-status ${cls}">${esc(statusLabel(st).toUpperCase())}</div>
         <div class="hero-name">${renderWithFlags(p.name)}</div>
         <div class="hero-sub">${esc(profileServer(p))}</div>
         <div class="hero-actions">
-          ${btn}
           ${(() => {
             const fav = isFav(p.id);
             const favTitle = t(fav ? "list.unfav" : "list.fav");

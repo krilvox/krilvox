@@ -596,8 +596,35 @@ input[type="text"], input[type="password"], textarea, .editable {
   align-items: center;
   justify-content: center;
   box-shadow: inset 0 0 0 6px rgba(255, 255, 255, .015);
+  position: relative;
+  padding: 0;
+  transition: transform .18s cubic-bezier(.22, .8, .3, 1), border-color .25s ease, box-shadow .25s ease;
 }
-.hero-badge img { height: 54px; width: auto; display: block; filter: drop-shadow(0 6px 16px rgba(var(--accent-rgb), .35)); }
+.hero-badge img {
+  height: 54px; width: auto; display: block;
+  filter: drop-shadow(0 6px 16px rgba(var(--accent-rgb), .35));
+  transition: transform .25s ease, filter .25s ease;
+  pointer-events: none;
+}
+.hero-power:hover:not(:disabled) {
+  transform: scale(1.05);
+  border-color: rgba(var(--accent-rgb), .45);
+  box-shadow: 0 0 28px rgba(var(--accent-rgb), .22), inset 0 0 0 6px rgba(255, 255, 255, .015);
+}
+.hero-power:hover:not(:disabled) img { transform: scale(1.06); filter: drop-shadow(0 6px 22px rgba(var(--accent-rgb), .7)); }
+.hero-power:active:not(:disabled) { transform: scale(.95); }
+.hero-power.st-connected { border-color: rgba(53, 196, 113, .5); box-shadow: 0 0 30px rgba(53, 196, 113, .22), inset 0 0 0 6px rgba(255, 255, 255, .015); }
+.hero-power .power-aura {
+  position: absolute; inset: -6px; border-radius: 50%; pointer-events: none;
+  border: 1.5px solid transparent;
+}
+.hero-power.st-connected .power-aura { border-color: rgba(53, 196, 113, .5); animation: auraPulse 2.2s ease-out infinite; }
+.hero-power.busy { cursor: default; }
+.hero-power.busy .power-aura { border: 1.5px dashed rgba(var(--accent-rgb), .6); animation: auraSpin 1.1s linear infinite; }
+.hero-power.busy img { animation: badgePulse 1.1s ease-in-out infinite; }
+@keyframes auraPulse { 0% { transform: scale(1); opacity: .75; } 100% { transform: scale(1.22); opacity: 0; } }
+@keyframes auraSpin { to { transform: rotate(360deg); } }
+@keyframes badgePulse { 0%, 100% { transform: scale(1); opacity: 1; } 50% { transform: scale(.93); opacity: .7; } }
 .hero-info { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; }
 .hero-status { font-size: 11px; font-weight: 700; letter-spacing: 1.2px; margin-bottom: 6px; }
 .hero-status.ok { color: var(--green); }
