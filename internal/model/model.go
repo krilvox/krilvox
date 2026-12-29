@@ -196,7 +196,18 @@ type WslStatus struct {
 	Note             string   `json:"note"`
 }
 
+type SpeedTestView struct {
+	Running      bool    `json:"running"`
+	Stage        string  `json:"stage"`
+	Progress     float64 `json:"progress"`
+	PingMs       int     `json:"pingMs"`
+	DownloadMbps float64 `json:"downloadMbps"`
+	UploadMbps   float64 `json:"uploadMbps"`
+	Error        string  `json:"error"`
+}
+
 type BackendState struct {
+	SpeedTest          SpeedTestView      `json:"speedTest"`
 	Profiles           []ProfileView      `json:"profiles"`
 	SelectedID         string             `json:"selectedId"`
 	Subscriptions      []SubscriptionView `json:"subscriptions"`

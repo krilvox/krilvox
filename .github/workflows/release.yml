@@ -169,6 +169,11 @@ jobs:
             cp "$OUT/xray-tmp/xray" "$OUT/xray-tmp/geoip.dat" "$OUT/xray-tmp/geosite.dat" "$OUT/xray-tmp/LICENSE" "$dst/"
             printf '%s' "$XRAY_VERSION" > "$dst/VERSION"
 
+            # Xray встраивается прямо в бинарник (как AWG/WG), без внешних файлов
+            mkdir -p internal/embedded/files/xray
+            cp "$OUT/xray-tmp/xray" "$OUT/xray-tmp/geoip.dat" "$OUT/xray-tmp/geosite.dat" "$OUT/xray-tmp/LICENSE" internal/embedded/files/xray/
+            printf '%s' "$XRAY_VERSION" > internal/embedded/files/xray/VERSION
+
             CGO_ENABLED=1 GOARCH="$ARCH" go build -tags production -ldflags "-s -w" -o "$OUT/Krilvox" .
 
             APP="$OUT/Krilvox.app"

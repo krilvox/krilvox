@@ -84,6 +84,34 @@ function savePrefs() {
   try { localStorage.setItem(PREFS_KEY, JSON.stringify(prefs)); } catch (e) { /* нет доступа к хранилищу */ }
 }
 
+const VIEW_KEY = "krilvox.view";
+
+function loadView() {
+  let v = {};
+  try { v = JSON.parse(localStorage.getItem(VIEW_KEY) || "{}") || {}; } catch (e) { v = {}; }
+  return {
+    favorites: Array.isArray(v.favorites) ? v.favorites.filter((x) => typeof x === "string") : [],
+    filter: ["all", "working", "offline", "favorites"].includes(v.filter) ? v.filter : "all",
+    sort: ["default", "ping", "name", "status"].includes(v.sort) ? v.sort : "default",
+    search: typeof v.search === "string" ? v.search : "",
+  };
+}
+
+let listView = loadView();
+
+function saveView() {
+  try { localStorage.setItem(VIEW_KEY, JSON.stringify(listView)); } catch (e) { /* нет доступа к хранилищу */ }
+}
+
+function isFav(id) { return listView.favorites.includes(id); }
+
+function toggleFav(id) {
+  if (isFav(id)) listView.favorites = listView.favorites.filter((x) => x !== id);
+  else listView.favorites = [...listView.favorites, id];
+  saveView();
+  renderList();
+}
+
 function themeIcon(theme) {
   if (theme === "dark") {
     return `<svg viewBox="0 0 20 20" fill="none"><path d="M15.5 12.6A6.5 6.5 0 0 1 7.4 4.5a6.5 6.5 0 1 0 8.1 8.1Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>`;
@@ -93,6 +121,7 @@ function themeIcon(theme) {
 
 function applyStaticI18n() {
   document.querySelectorAll("[data-i18n]").forEach((el) => { el.textContent = t(el.dataset.i18n); });
+  document.querySelectorAll("[data-i18n-placeholder]").forEach((el) => { el.placeholder = t(el.dataset.i18nPlaceholder); });
   document.querySelectorAll("[data-i18n-title]").forEach((el) => {
     const v = t(el.dataset.i18nTitle);
     el.title = v;
@@ -135,6 +164,7 @@ function setPrefs(patch, persist = true) {
   renderList();
   renderDetails();
   renderLogs();
+  renderAbout();
   if (modal) renderModal(true);
   const p = state && (state.profiles || []).find((x) => x.id === state.selectedId);
   if (p) drawSpeedChart(p);
@@ -340,13 +370,58 @@ function latencyMeta(p) {
 
 let lastListKey = "";
 
+function profileWorking(p) {
+  return p.status === "connected" || (p.latencyMs || 0) > 0;
+}
+
+function sortProfiles(list) {
+  const arr = list.slice();
+  const statusOrder = { connected: 0, connecting: 1, disconnecting: 2, error: 3, disconnected: 4 };
+  if (listView.sort === "ping") {
+    arr.sort((a, b) => {
+      const la = a.latencyMs || 0, lb = b.latencyMs || 0;
+      if (!la && !lb) return 0;
+      if (!la) return 1;
+      if (!lb) return -1;
+      return la - lb;
+    });
+  } else if (listView.sort === "name") {
+    arr.sort((a, b) => String(a.name).localeCompare(String(b.name), uiLang === "ru" ? "ru" : "en"));
+  } else if (listView.sort === "status") {
+    arr.sort((a, b) => (statusOrder[a.status || "disconnected"] ?? 9) - (statusOrder[b.status || "disconnected"] ?? 9));
+  }
+  return arr;
+}
+
+function tunnelRowHtml(p) {
+  const parts = profileParts(p.name);
+  const st = p.status || "disconnected";
+  const dot = st === "connected" || st === "connecting" || st === "error" ? `<i class="row-dot ${esc(st)}"></i>` : "";
+  const icon = parts.flag ? flagImg(parts.flag) : parts.icon ? `<span class="flag-emoji">${esc(parts.icon)}</span>` : `<img src="shield.png" alt="" />`;
+  const fav = isFav(p.id);
+  const favTitle = t(fav ? "list.unfav" : "list.fav");
+  return `<div class="tunnel-row ${p.id === state.selectedId ? "selected" : ""} st-${esc(st)}" data-action="select" data-value="${esc(p.id)}" title="${esc(p.name)}">
+    <span class="row-flag">${icon}${dot}</span>
+    <span class="name">${renderWithFlags(parts.label)}</span>
+    ${latencyMeta(p)}
+    <button class="fav-btn ${fav ? "on" : ""}" data-action="toggle-fav" data-value="${esc(p.id)}" title="${esc(favTitle)}" aria-label="${esc(favTitle)}">
+      <svg viewBox="0 0 20 20" width="12" height="12" fill="${fav ? "currentColor" : "none"}" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M10 2.6l2.24 4.54 5.01.73-3.63 3.53.86 5-4.48-2.36-4.48 2.36.86-5L2.75 7.87l5.01-.73L10 2.6Z"/></svg>
+    </button>
+  </div>`;
+}
+
 function renderList() {
   const el = $("#tunnel-list");
   if (!state) return;
   const delBtn = $("#btn-delete");
   if (delBtn) delBtn.disabled = !state.selectedId;
+  const sortSel = $("#tunnel-sort");
+  if (sortSel && sortSel.value !== listView.sort) sortSel.value = listView.sort;
+  const searchEl = $("#tunnel-search");
+  if (searchEl && document.activeElement !== searchEl && searchEl.value !== listView.search) searchEl.value = listView.search;
+  document.querySelectorAll(".filter-chip").forEach((chip) => chip.classList.toggle("active", chip.dataset.value === listView.filter));
   const profiles = state.profiles || [];
-  const listKey = uiLang + "|" + (state.selectedId || "") + "|" + profiles.map((p) => [p.id, p.name, p.status || "", p.latencyMs || 0, p.subscriptionId || ""].join("~")).join("|");
+  const listKey = uiLang + "|" + (state.selectedId || "") + "|" + listView.filter + "|" + listView.sort + "|" + listView.search + "|" + listView.favorites.join(",") + "|" + profiles.map((p) => [p.id, p.name, p.status || "", p.latencyMs || 0, p.subscriptionId || "", p.summary || "", p.engineLabel || ""].join("~")).join("|");
   if (listKey === lastListKey) return;
   lastListKey = listKey;
   const prevScroll = el.scrollTop;
@@ -354,17 +429,24 @@ function renderList() {
     el.innerHTML = `<div class="empty-hint">${esc(t("list.empty1"))}<br>${esc(t("list.empty2"))}</div>`;
     return;
   }
-  el.innerHTML = profiles.map((p) => {
-    const parts = profileParts(p.name);
-    const st = p.status || "disconnected";
-    const dot = st === "connected" || st === "connecting" || st === "error" ? `<i class="row-dot ${esc(st)}"></i>` : "";
-    const icon = parts.flag ? flagImg(parts.flag) : parts.icon ? `<span class="flag-emoji">${esc(parts.icon)}</span>` : `<img src="shield.png" alt="" />`;
-    return `<div class="tunnel-row ${p.id === state.selectedId ? "selected" : ""} st-${esc(st)}" data-action="select" data-value="${esc(p.id)}" title="${esc(p.name)}">
-      <span class="row-flag">${icon}${dot}</span>
-      <span class="name">${renderWithFlags(parts.label)}</span>
-      ${latencyMeta(p)}
-    </div>`;
-  }).join("");
+  const q = listView.search.trim().toLowerCase();
+  let filtered = profiles.filter((p) => {
+    if (listView.filter === "favorites" && !isFav(p.id)) return false;
+    if (listView.filter === "working" && !profileWorking(p)) return false;
+    if (listView.filter === "offline" && profileWorking(p)) return false;
+    if (q) {
+      const hay = [p.name, profileServer(p), p.summary || "", p.engineLabel || ""].join(" ").toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+  filtered = sortProfiles(filtered);
+  if (!filtered.length) {
+    el.innerHTML = `<div class="empty-hint">${esc(t("list.noMatch"))}</div>`;
+    el.scrollTop = prevScroll;
+    return;
+  }
+  el.innerHTML = filtered.map(tunnelRowHtml).join("");
   el.scrollTop = prevScroll;
 }
 
@@ -459,7 +541,7 @@ function heroCard(p) {
     btn = `<button class="hero-btn primary" data-action="connect" data-value="${esc(p.id)}">${esc(t("common.connect"))}</button>`;
   }
   return `<section class="card hero-card">
-    <div class="hero-map" aria-hidden="true"></div>
+    <div class="hero-map" aria-hidden="true"><span class="map-dot"></span></div>
     <div class="hero-inner">
       <div class="hero-badge"><img src="shield.png" alt="" /></div>
       <div class="hero-info">
@@ -473,6 +555,10 @@ function heroCard(p) {
           </button>
           <button class="icon-ghost" data-action="open-details" title="${esc(t("details.open"))}" aria-label="${esc(t("details.open"))}">
             <svg viewBox="0 0 20 20" width="16" height="16" fill="none"><circle cx="10" cy="10" r="7" stroke="currentColor" stroke-width="1.6"/><path d="M10 9v4.5M10 6.4v.2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+          </button>
+          <button class="hero-btn outline ping-btn" data-action="ping" data-value="${esc(p.id)}" title="${esc(t("hero.ping"))}">
+            <svg viewBox="0 0 20 20" width="14" height="14" fill="none" aria-hidden="true"><path d="M3.5 13.5a9 9 0 0 1 13 0M6.3 11a5 5 0 0 1 7.4 0M9 8.6a1.6 1.6 0 0 1 2 0" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><circle cx="10" cy="14.8" r="1.2" fill="currentColor"/></svg>
+            <span>${esc(t("hero.ping"))}</span>${p.latencyMs ? `<span class="ping-val">${esc(p.latencyMs)} ms</span>` : ""}
           </button>
         </div>
       </div>
@@ -493,11 +579,14 @@ function speedCard(p) {
   return `<section class="card speed-card">
     <div class="card-head">
       <span class="eyebrow">${esc(t("card.speed"))}</span>
-      <span class="live"><i class="live-dot ${p.status === "connected" ? "on" : ""}"></i>${esc(t("speed.live"))}</span>
+      <div class="speed-head-right">
+        <button class="btn small ghost speedtest-open" data-action="open-speedtest">${esc(t("speedTest.title"))}</button>
+        <span class="live"><i class="live-dot ${p.status === "connected" ? "on" : ""}"></i>${esc(t("speed.live"))}</span>
+      </div>
     </div>
     <div class="speed-body">
       <div class="speed-y" id="speed-ylabels"></div>
-      <div class="speed-plot"><canvas id="speed-canvas"></canvas></div>
+      <div class="speed-plot"><canvas id="speed-canvas"></canvas><div id="chart-tip" class="chart-tip hidden"></div></div>
     </div>
   </section>`;
 }
@@ -574,8 +663,10 @@ let chartRaf = 0;
 let chartKey = "";
 let chartLast = [];
 let chartYKey = "";
+let chartHover = -1;
+let chartSeries = null;
 
-function paintChart(ctx, w, h, vals, maxMbps, style, empty) {
+function paintChart(ctx, w, h, vals, maxMbps, style, empty, hoverIdx) {
   const { accent, rgb, grid, padTop, padBottom, padX } = style;
   const baseY = h - padBottom;
   ctx.clearRect(0, 0, w, h);
@@ -634,6 +725,88 @@ function paintChart(ctx, w, h, vals, maxMbps, style, empty) {
   ctx.shadowBlur = 12;
   ctx.stroke();
   ctx.restore();
+  if (typeof hoverIdx === "number" && hoverIdx >= 0 && hoverIdx < vals.length) {
+    const hx = padX + hoverIdx * step;
+    const hy = yFor(vals[hoverIdx]);
+    ctx.save();
+    ctx.strokeStyle = style.faint;
+    ctx.globalAlpha = 0.55;
+    ctx.setLineDash([3, 3]);
+    ctx.beginPath();
+    ctx.moveTo(hx, padTop);
+    ctx.lineTo(hx, baseY);
+    ctx.stroke();
+    ctx.restore();
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(hx, hy, 4.5, 0, Math.PI * 2);
+    ctx.fillStyle = accent;
+    ctx.shadowColor = accent;
+    ctx.shadowBlur = 10;
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(hx, hy, 2, 0, Math.PI * 2);
+    ctx.fillStyle = "#fff";
+    ctx.fill();
+    ctx.restore();
+  }
+}
+
+function rememberChart(vals, hist, maxMbps, useTx, w, h, style) {
+  chartSeries = {
+    vals: vals.slice(), hist: hist || [], maxMbps, useTx, w, h,
+    padTop: style.padTop, padBottom: style.padBottom, padX: style.padX, style,
+  };
+  updateChartTooltip();
+}
+
+function repaintChartSeries() {
+  const canvas = $("#speed-canvas");
+  if (!canvas || !chartSeries) return;
+  const ctx = canvas.getContext("2d");
+  const dpr = window.devicePixelRatio || 1;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  paintChart(ctx, chartSeries.w, chartSeries.h, chartSeries.vals, chartSeries.maxMbps, chartSeries.style, false, chartHover);
+}
+
+function updateChartTooltip() {
+  const tip = $("#chart-tip");
+  if (!tip) return;
+  if (!chartSeries || chartHover < 0 || chartHover >= chartSeries.hist.length) {
+    tip.classList.add("hidden");
+    return;
+  }
+  const pt = chartSeries.hist[chartHover];
+  const sec = (chartSeries.hist.length - 1 - chartHover) * 2;
+  tip.innerHTML = `<div class="chart-tip-row"><span>${esc(t("speed.download"))}</span><b>${esc(fmtMbps(pt[0]))} ${esc(t("speed.mbps"))}</b></div>
+    <div class="chart-tip-row"><span>${esc(t("speed.upload"))}</span><b>${esc(fmtMbps(pt[1]))} ${esc(t("speed.mbps"))}</b></div>
+    <div class="chart-tip-time">${esc(t("chart.ago", { s: sec }))}</div>`;
+  tip.classList.remove("hidden");
+}
+
+function onChartMove(ev) {
+  const canvas = $("#speed-canvas");
+  const tip = $("#chart-tip");
+  if (!canvas || !chartSeries || !chartSeries.vals.length) return;
+  const rect = canvas.getBoundingClientRect();
+  const x = ev.clientX - rect.left;
+  const padX = chartSeries.padX;
+  const innerW = Math.max(1, chartSeries.w - padX * 2);
+  const step = innerW / Math.max(1, chartSeries.vals.length - 1);
+  let idx = Math.round((x - padX) / step);
+  idx = Math.max(0, Math.min(chartSeries.vals.length - 1, idx));
+  chartHover = idx;
+  updateChartTooltip();
+  if (tip && tip.parentElement) {
+    const plot = tip.parentElement.getBoundingClientRect();
+    const px = ev.clientX - plot.left;
+    const py = ev.clientY - plot.top;
+    const tw = tip.offsetWidth || 150;
+    const th = tip.offsetHeight || 68;
+    tip.style.left = Math.max(6, Math.min(plot.width - tw - 6, px + 12)) + "px";
+    tip.style.top = Math.max(6, Math.min(plot.height - th - 6, py - th - 10)) + "px";
+  }
+  repaintChartSeries();
 }
 
 function drawSpeedChart(p) {
@@ -679,6 +852,9 @@ function drawSpeedChart(p) {
   if (same && !chartRaf) return;
   if (!vals.length) {
     if (chartRaf) { cancelAnimationFrame(chartRaf); chartRaf = 0; }
+    chartSeries = null;
+    chartHover = -1;
+    updateChartTooltip();
     paintChart(ctx, w, h, [], maxMbps, style, true);
     chartKey = p.id; chartLast = [];
     return;
@@ -694,7 +870,10 @@ function drawSpeedChart(p) {
       const t = Math.min(1, (now - start) / dur);
       const e = 1 - Math.pow(1 - t, 3);
       const cur = to.map((v, i) => from[i] + (v - from[i]) * e);
-      if ($("#speed-canvas") === canvas) paintChart(ctx, w, h, cur, maxMbps, style, false);
+      if ($("#speed-canvas") === canvas) {
+        rememberChart(cur, hist, maxMbps, useTx, w, h, style);
+        paintChart(ctx, w, h, cur, maxMbps, style, false, chartHover);
+      }
       if (t < 1) {
         chartRaf = requestAnimationFrame(step);
       } else {
@@ -706,7 +885,8 @@ function drawSpeedChart(p) {
     chartRaf = requestAnimationFrame(step);
     return;
   }
-  paintChart(ctx, w, h, vals, maxMbps, style, false);
+  rememberChart(vals, hist, maxMbps, useTx, w, h, style);
+  paintChart(ctx, w, h, vals, maxMbps, style, false, chartHover);
   chartLast = vals;
   chartKey = p.id;
 }
@@ -721,6 +901,7 @@ function detailsSignature(p) {
     priority: p.priority, summary: p.summary, error: p.error, conflictNotes: p.conflictNotes,
     warnings: p.warnings, details: p.details, hostMasks: p.hostMasks, effectiveRoutes: p.effectiveRoutes,
     endpoints: p.endpoints, socksPort: p.socksPort, tunnelName: p.tunnelName, awgVersionHint: p.awgVersionHint,
+    latencyMs: p.latencyMs || 0,
     theme: prefs.theme, lang: uiLang,
   });
 }
@@ -753,6 +934,8 @@ function renderDetails() {
   chartKey = "";
   chartLast = [];
   chartYKey = "";
+  chartHover = -1;
+  chartSeries = null;
   panel.innerHTML = heroCard(p) + alertsCard(p) + speedCard(p) + statsRow(p) + featuresRow();
   panel.scrollTop = prevScroll;
   requestAnimationFrame(() => drawSpeedChart(p));
@@ -850,6 +1033,10 @@ function renderModal(force) {
   const root = $("#modal-root");
   if (!modal) { closeModal(); return; }
   if (!force && modal.type === "editor") return;
+  if (!force && modal.type === "speedtest" && root.querySelector(".speedtest")) {
+    updateSpeedtestModal();
+    return;
+  }
   const ae = document.activeElement;
   if (!force && ae && root.contains(ae)) return;
   if (force) hideEmojiPop();
@@ -863,6 +1050,7 @@ function renderModal(force) {
     case "settings": html = renderSettingsModal(); break;
     case "confirm": html = renderConfirmModal(); break;
     case "details": html = renderDetailsModal(); break;
+    case "speedtest": html = renderSpeedtestModal(); break;
   }
   const oldBody = root.querySelector(".modal-body");
   const prevBodyScroll = oldBody ? oldBody.scrollTop : 0;
@@ -1073,21 +1261,12 @@ function renderRoutesModal() {
     <td>${r.isDefault ? `<span class="badge primary">${esc(t("routes.default"))}</span>` : ""}</td>
   </tr>`).join("");
   const conflicts = (plan.conflicts || []).map((c) => `<li>${esc(t("routes.conflictLine", { prefix: c.prefix, winner: c.winnerName, loser: c.loserName }))}</li>`).join("");
-  const wsl = state.wsl || {};
-  const wslBox = `<div class="preview-box">
-      <div>${esc(wsl.present ? t("wsl.present") : t("wsl.absent"))}${wsl.adapter ? ` · ${esc(t("wsl.adapter"))}: <span class="mono">${esc(wsl.adapter)}</span>` : ""}${wsl.hostIp ? ` · ${esc(t("wsl.hostIp"))}: <span class="mono">${esc(wsl.hostIp)}</span>` : ""}</div>
-      ${(wsl.distros || []).length ? `<div class="hint">${esc(t("wsl.distros"))}: ${esc(wsl.distros.join(", "))}</div>` : ""}
-      ${wsl.note ? `<div class="hint" style="margin-top:4px">${esc(locBackend(wsl.note))}</div>` : ""}
-      <div style="margin-top:6px"><button class="btn small" data-action="wsl-check">${esc(t("routes.wslCheck"))}</button></div>
-    </div>`;
   const body = `
     <div class="group-title">${esc(t("routes.plan"))}${plan.fullCover ? esc(t("routes.fullCover")) : ""}</div>
     ${plan.primaryName ? `<div class="hint" style="margin-bottom:6px">${esc(t("routes.primary"))} <b>${esc(plan.primaryName)}</b> · ${esc(t("routes.dns"))} <span class="mono">${esc((state.dns || []).join(", ") || "—")}</span></div>` : `<div class="hint" style="margin-bottom:6px">${esc(t("routes.noActive"))}</div>`}
     ${rows ? `<div class="route-table-wrap"><table class="route-table"><thead><tr><th>${esc(t("routes.thPrefix"))}</th><th>${esc(t("routes.thProfile"))}</th><th>${esc(t("routes.thEngine"))}</th><th>${esc(t("routes.thRole"))}</th></tr></thead><tbody>${rows}</tbody></table></div>` : `<div class="hint">${esc(t("routes.none"))}</div>`}
     ${conflicts ? `<div class="group-title" style="margin-top:12px">${esc(t("routes.conflicts"))}</div><ul class="warn-list">${conflicts}</ul>` : ""}
     ${(plan.idle || []).length ? `<div class="hint" style="margin-top:8px">${esc(t("routes.idle"))} ${esc(plan.idle.join(", "))}</div>` : ""}
-    <div class="group-title" style="margin-top:14px">WSL2</div>
-    ${wslBox}
   `;
   return modalShell(t("routes.title"), body, `<button class="btn small" data-action="routes-refresh">${esc(t("routes.refreshSnapshot"))}</button>`, "wide");
 }
@@ -1143,7 +1322,6 @@ function prefSelect(field, value, options) {
 
 function renderSettingsModal() {
   const f = modal.form;
-  const wsl = state.wsl || {};
   const body = `
     <div class="group-title">${esc(t("settings.interface"))}</div>
     <div class="field-row"><div class="flabel">${esc(t("settings.language"))}</div><div class="fcontrol">${prefSelect("language", prefs.language, [["ru", "Русский"], ["en", "English"]])}</div></div>
@@ -1159,13 +1337,6 @@ function renderSettingsModal() {
       <div class="hint check-hint">${esc(state.supported ? t("settings.autostartHint") : t("settings.autostartWinOnly"))}</div>
     </div></div>
     <div class="field-row"><div class="flabel">${esc(t("settings.manifest"))}</div><div class="fcontrol"><input type="text" data-field="manifestUrl" value="${esc(f.manifestUrl)}" placeholder="${esc(t("settings.manifestPh"))}" style="width:100%"></div></div>
-    <div class="field-row"><div class="flabel">WSL2</div><div class="fcontrol">
-      <div class="preview-box">
-        <div>${esc(wsl.present ? t("wsl.present") : t("wsl.absent"))}${wsl.adapter ? ` · ${esc(t("wsl.adapter"))}: <span class="mono">${esc(wsl.adapter)}</span>` : ""}${wsl.hostIp ? ` · ${esc(t("wsl.hostIp"))}: <span class="mono">${esc(wsl.hostIp)}</span>` : ""}</div>
-        ${(wsl.distros || []).length ? `<div class="hint">${esc(t("wsl.distros"))}: ${esc(wsl.distros.join(", "))}</div>` : ""}
-        ${wsl.note ? `<div class="hint" style="margin-top:4px">${esc(locBackend(wsl.note))}</div>` : ""}
-      </div>
-    </div></div>
     <div class="field-row"><div class="flabel"></div><div class="fcontrol"><button class="btn small danger" data-action="disconnect-all" ${state.connectedAny ? "" : "disabled"}>${esc(t("settings.disconnectAll"))}</button></div></div>
   `;
   const foot = `<button class="btn" data-action="modal-close">${esc(t("common.close"))}</button><button class="btn primary" data-action="settings-save">${esc(t("common.save"))}</button>`;
@@ -1203,6 +1374,92 @@ function renderDetailsModal() {
   return modalShell(p.name, body, `<button class="btn" data-action="modal-close">${esc(t("common.close"))}</button>`, "wide");
 }
 
+/* --- тест скорости --- */
+
+function speedtestStageText(sv) {
+  if (sv.error) return t("speedTest.error", { err: locBackend(sv.error) });
+  switch (sv.stage) {
+    case "ping": return t("speedTest.stage.ping");
+    case "download": return t("speedTest.stage.download");
+    case "upload": return t("speedTest.stage.upload");
+    case "done": return t("speedTest.done");
+    default: return "";
+  }
+}
+
+function renderSpeedtestModal() {
+  const sv = (state && state.speedTest) || {};
+  const running = !!sv.running;
+  const canAgain = sv.stage === "done" || sv.stage === "error";
+  const pct = Math.max(0, Math.min(100, Math.round((sv.progress || 0) * 100)));
+  const body = `<div class="speedtest">
+    <div class="speedtest-grid">
+      <div class="speedtest-tile"><div class="eyebrow">${esc(t("speedTest.ping"))}</div><div class="speedtest-val"><b id="st-ping">${sv.pingMs ? esc(sv.pingMs) : "—"}</b><span> ms</span></div></div>
+      <div class="speedtest-tile"><div class="eyebrow">${esc(t("speedTest.download"))}</div><div class="speedtest-val"><b id="st-dl">${sv.downloadMbps ? esc(sv.downloadMbps.toFixed(1)) : "—"}</b><span> ${esc(t("speed.mbps"))}</span></div></div>
+      <div class="speedtest-tile"><div class="eyebrow">${esc(t("speedTest.upload"))}</div><div class="speedtest-val"><b id="st-ul">${sv.uploadMbps ? esc(sv.uploadMbps.toFixed(1)) : "—"}</b><span> ${esc(t("speed.mbps"))}</span></div></div>
+    </div>
+    <div class="speedtest-progress ${running ? "running" : ""}" id="st-progress-wrap"><div class="speedtest-bar" id="st-bar" style="width:${pct}%"></div></div>
+    <div class="speedtest-stage ${sv.error ? "err" : ""}" id="st-stage">${esc(speedtestStageText(sv) || t("speedTest.hint"))}</div>
+    <div class="hint">${esc(t("speedTest.hint"))}</div>
+  </div>`;
+  const foot = `<button class="btn" data-action="modal-close">${esc(t("common.close"))}</button><button class="btn primary" id="st-run" data-action="speedtest-run" ${running ? "disabled" : ""}>${esc(t(running ? "speedTest.running" : canAgain ? "speedTest.again" : "speedTest.run"))}</button>`;
+  return modalShell(t("speedTest.title"), body, foot, "medium");
+}
+
+function updateSpeedtestModal() {
+  const sv = (state && state.speedTest) || {};
+  const set = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+  set("st-ping", sv.pingMs ? String(sv.pingMs) : "—");
+  set("st-dl", sv.downloadMbps ? sv.downloadMbps.toFixed(1) : "—");
+  set("st-ul", sv.uploadMbps ? sv.uploadMbps.toFixed(1) : "—");
+  const bar = document.getElementById("st-bar");
+  if (bar) bar.style.width = Math.max(0, Math.min(100, Math.round((sv.progress || 0) * 100))) + "%";
+  const wrap = document.getElementById("st-progress-wrap");
+  if (wrap) wrap.classList.toggle("running", !!sv.running);
+  const stage = document.getElementById("st-stage");
+  if (stage) {
+    stage.textContent = speedtestStageText(sv) || t("speedTest.hint");
+    stage.classList.toggle("err", !!sv.error);
+  }
+  const run = document.getElementById("st-run");
+  if (run) {
+    const canAgain = sv.stage === "done" || sv.stage === "error";
+    run.disabled = !!sv.running;
+    run.textContent = t(sv.running ? "speedTest.running" : canAgain ? "speedTest.again" : "speedTest.run");
+  }
+}
+
+/* --- о программе --- */
+
+function renderAbout() {
+  const el = $("#about-panel");
+  if (!el || !state) return;
+  const engines = state.engines || [];
+  const status = state.appUpdateStatus ? locBackend(state.appUpdateStatus) : "";
+  const lines = engines.map((e) => `<div class="about-engine">
+      <span class="about-eng-dot ${e.ready ? "ok" : ""}"></span>
+      <span class="about-eng-name">${esc(e.title)}</span>
+      ${e.version ? `<span class="hint">${esc(e.version)}</span>` : ""}
+      <span class="badge ${e.ready ? "primary" : ""}">${esc(e.ready ? t("engines.ready") : t("engines.notFound"))}</span>
+    </div>`).join("");
+  el.innerHTML = `<div class="card about-hero">
+      <div class="about-badge"><img src="shield.png" alt="" /></div>
+      <div class="about-main">
+        <div class="about-name">Krilvox</div>
+        <div class="about-ver">${esc(t("about.version", { v: state.appVersion || "" }))}</div>
+        <div class="about-desc">${esc(t("about.desc"))}</div>
+        <div class="about-actions">
+          <button class="btn primary" data-action="app-update-check" ${state.appUpdateBusy ? "disabled" : ""}>${esc(t("appUpdate.check"))}</button>
+          ${state.updateAvailable && (state.releaseDownloadUrl || state.releaseUrl) ? `<button class="btn" data-action="app-update-download">${esc(t("appUpdate.download"))}</button>` : ""}
+          <button class="btn" data-action="open-repo">${esc(t("about.repo"))}</button>
+        </div>
+        ${status ? `<div class="about-status">${esc(status)}</div>` : ""}
+      </div>
+    </div>
+    <div class="group"><div class="group-title">${esc(t("about.engines"))}</div><div class="about-engines">${lines || `<div class="hint">—</div>`}</div></div>
+    <div class="about-foot">${esc(t("about.foot"))}</div>`;
+}
+
 function renderConfirmModal() {
   const body = `<div class="confirm-text">${esc(modal.text)}</div>`;
   const foot = `<button class="btn" data-action="modal-close">${esc(t("common.cancel"))}</button><button class="btn danger" data-action="confirm-ok">${esc(modal.okText || t("common.delete"))}</button>`;
@@ -1220,6 +1477,7 @@ function applyState(st) {
   const selInDetails = !!(sel && !sel.isCollapsed && details && sel.anchorNode && details.contains(sel.anchorNode));
   if (!selInDetails) renderDetails();
   renderLogs();
+  renderAbout();
   if (modal) renderModal(false);
   if (st.toast && st.toast.id && st.toast.id !== lastToastId) {
     lastToastId = st.toast.id;
@@ -1268,10 +1526,13 @@ async function doAction(action, value, el) {
       document.querySelectorAll(".tab").forEach((tab) => tab.classList.toggle("active", tab.dataset.tab === value));
       $("#view-tunnels").classList.toggle("hidden", value !== "tunnels");
       $("#view-logs").classList.toggle("hidden", value !== "logs");
+      $("#view-about").classList.toggle("hidden", value !== "about");
       if (value === "logs") {
         const el = $("#log-list");
         const auto = $("#logs-autoscroll");
         if (el && (!auto || auto.checked)) el.scrollTop = el.scrollHeight;
+      } else if (value === "about") {
+        renderAbout();
       } else {
         const p = state && (state.profiles || []).find((x) => x.id === state.selectedId);
         if (p) requestAnimationFrame(() => drawSpeedChart(p));
@@ -1398,8 +1659,45 @@ async function doAction(action, value, el) {
     case "routes-refresh":
       call("Refresh");
       break;
-    case "wsl-check":
-      call("CheckWSL");
+    case "filter":
+      listView.filter = value;
+      saveView();
+      renderList();
+      break;
+    case "toggle-fav":
+      toggleFav(value);
+      break;
+    case "ping": {
+      if (!value) break;
+      if (el) { el.classList.add("busy"); el.disabled = true; }
+      try {
+        const ms = await call("Ping", value);
+        showToast({ kind: ms > 0 ? "success" : "warning", text: ms > 0 ? t("toast.pingResult", { ms }) : t("toast.pingFail") });
+      } catch (e) {
+        showToast({ kind: "warning", text: t("toast.pingFail") });
+      } finally {
+        const btn = document.querySelector('.ping-btn[data-value="' + CSS.escape(value) + '"]');
+        if (btn) { btn.classList.remove("busy"); btn.disabled = false; }
+      }
+      break;
+    }
+    case "open-speedtest":
+      openModal({ type: "speedtest" });
+      break;
+    case "speedtest-run":
+      call("RunSpeedTest");
+      break;
+    case "open-repo":
+      call("OpenReleasePage", "https://github.com/krilvox/krilvox/");
+      break;
+    case "win-min":
+      call("WindowMinimise");
+      break;
+    case "win-max":
+      call("WindowToggleMaximise");
+      break;
+    case "win-close":
+      call("WindowClose");
       break;
     case "engines-check":
       call("CheckUpdates");
@@ -1547,6 +1845,10 @@ document.addEventListener("click", (ev) => {
 });
 
 document.addEventListener("dblclick", (ev) => {
+  if (ev.target.closest(".titlebar") && !ev.target.closest("button")) {
+    call("WindowToggleMaximise");
+    return;
+  }
   const row = ev.target.closest(".tunnel-row");
   if (!row || !state) return;
   const p = (state.profiles || []).find((x) => x.id === row.dataset.value);
@@ -1567,6 +1869,12 @@ document.addEventListener("contextmenu", (ev) => {
 
 document.addEventListener("change", (ev) => {
   const target = ev.target;
+  if (target && target.id === "tunnel-sort") {
+    listView.sort = target.value;
+    saveView();
+    renderList();
+    return;
+  }
   if (target.dataset && target.dataset.action === "sub-auto") {
     call("SetSubscriptionAutoUpdate", target.dataset.value, target.checked);
     return;
@@ -1589,6 +1897,12 @@ document.addEventListener("change", (ev) => {
 
 document.addEventListener("input", (ev) => {
   const target = ev.target;
+  if (target && target.id === "tunnel-search") {
+    listView.search = target.value;
+    saveView();
+    renderList();
+    return;
+  }
   if (!modal) return;
   if (target.dataset && target.dataset.field) {
     const field = target.dataset.field;
@@ -1651,8 +1965,40 @@ window.addEventListener("keydown", (ev) => {
   }
 }, true);
 
+// Наведение на график: подсказка со значениями в точке.
+document.addEventListener("mousemove", (ev) => {
+  if (ev.target && ev.target.id === "speed-canvas") onChartMove(ev);
+});
+document.addEventListener("mouseleave", (ev) => {
+  if (ev.target && ev.target.id === "speed-canvas") {
+    chartHover = -1;
+    updateChartTooltip();
+    repaintChartSeries();
+  }
+}, true);
+
+// Волновой эффект нажатия на кнопки.
+const RIPPLE_SEL = ".btn, .hero-btn, .icon-ghost, .tool-btn, .add-button, .tb-btn, .nav-item, .filter-chip, .modal-close";
+document.addEventListener("pointerdown", (ev) => {
+  const el = ev.target.closest && ev.target.closest(RIPPLE_SEL);
+  if (!el || el.disabled) return;
+  const r = el.getBoundingClientRect();
+  const d = Math.max(r.width, r.height) * 1.5;
+  const span = document.createElement("span");
+  span.className = "ripple";
+  span.style.width = span.style.height = d + "px";
+  span.style.left = (ev.clientX - r.left - d / 2) + "px";
+  span.style.top = (ev.clientY - r.top - d / 2) + "px";
+  el.appendChild(span);
+  setTimeout(() => span.remove(), 650);
+});
+
 window.addEventListener("wheel", (ev) => {
-  if (ev.ctrlKey || ev.metaKey) ev.preventDefault();
+  if (ev.ctrlKey || ev.metaKey) { ev.preventDefault(); return; }
+  // Основная панель не должна «резиниться» при скролле тачпадом:
+  // блокируем прокрутку, пока содержимое целиком помещается в окне.
+  const dp = ev.target && ev.target.closest && ev.target.closest("#details-panel");
+  if (dp && dp.scrollHeight <= dp.clientHeight + 1) ev.preventDefault();
 }, { passive: false });
 
 /* ---------- Старт ---------- */

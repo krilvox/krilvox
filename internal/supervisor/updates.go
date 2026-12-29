@@ -16,7 +16,6 @@ func (s *Supervisor) CheckWSL() {
 	s.do(func() {
 		s.state.Wsl = platform.ProbeWSL()
 		s.updateWslHostIP()
-		s.log("info", "WSL: "+s.state.Wsl.Note)
 		s.refreshView()
 	})
 }

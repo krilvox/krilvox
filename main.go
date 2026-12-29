@@ -35,6 +35,7 @@ var trayIcon []byte
 type KVService struct {
 	sup *supervisor.Supervisor
 	app *application.App
+	win *application.WebviewWindow
 }
 
 func (t *KVService) GetState() model.BackendState { return t.sup.State() }
@@ -59,6 +60,23 @@ func (t *KVService) SetUIPrefs(language, theme, accent string) {
 func (t *KVService) CheckUpdates()                  { t.sup.CheckUpdates() }
 func (t *KVService) InstallUpdate(component string) { t.sup.InstallUpdate(component) }
 func (t *KVService) CheckAppUpdate()                { t.sup.CheckAppUpdate() }
+func (t *KVService) Ping(id string) int             { return t.sup.Ping(id) }
+func (t *KVService) RunSpeedTest()                  { t.sup.RunSpeedTest() }
+func (t *KVService) WindowMinimise() {
+	if t.win != nil {
+		t.win.Minimise()
+	}
+}
+func (t *KVService) WindowToggleMaximise() {
+	if t.win != nil {
+		t.win.ToggleMaximise()
+	}
+}
+func (t *KVService) WindowClose() {
+	if t.win != nil {
+		t.win.Hide()
+	}
+}
 func (t *KVService) OpenReleasePage(url string) {
 	if !strings.HasPrefix(url, "https://github.com/krilvox/krilvox/") {
 		return
@@ -217,12 +235,14 @@ func main() {
 		BackgroundColour:   winBg,
 		ZoomControlEnabled: false,
 		DevToolsEnabled:    false,
+		Frameless:          true,
 		Windows: application.WindowsWindow{
 			Theme: winTheme,
 		},
 	})
 
 	mainWin = win
+	svc.win = win
 	var quitting atomic.Bool
 	// Крестик окна прячет окно: туннели и супервизор продолжают работать в фоне.
 	win.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {

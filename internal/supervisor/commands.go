@@ -305,11 +305,8 @@ func (s *Supervisor) SetAutoStart(enabled bool) {
 			s.log("error", "не удалось сохранить настройки: "+err.Error())
 		}
 		s.state.AutoStartSetting = enabled
-		if enabled {
-			s.toast("success", "Автозапуск включён")
-		} else {
-			s.toast("success", "Автозапуск выключен")
-		}
+		// Уведомление об успехе не показываем: настройка сохраняется вместе с
+		// остальными, единый тост «Настройки сохранены» показывает интерфейс.
 		s.refreshView()
 	})
 }
