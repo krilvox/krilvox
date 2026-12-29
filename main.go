@@ -62,6 +62,7 @@ func (t *KVService) InstallUpdate(component string) { t.sup.InstallUpdate(compon
 func (t *KVService) CheckAppUpdate()                { t.sup.CheckAppUpdate() }
 func (t *KVService) Ping(id string) int             { return t.sup.Ping(id) }
 func (t *KVService) RunSpeedTest()                  { t.sup.RunSpeedTest() }
+func (t *KVService) InstallAppUpdate()              { t.sup.InstallAppUpdate() }
 func (t *KVService) WindowMinimise() {
 	if t.win != nil {
 		t.win.Minimise()
@@ -244,6 +245,10 @@ func main() {
 	mainWin = win
 	svc.win = win
 	var quitting atomic.Bool
+	sup.SetOnQuit(func() {
+		quitting.Store(true)
+		app.Quit()
+	})
 	// Крестик окна прячет окно: туннели и супервизор продолжают работать в фоне.
 	win.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
 		if quitting.Load() {

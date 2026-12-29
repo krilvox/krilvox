@@ -60,6 +60,7 @@ type Supervisor struct {
 	cached model.BackendState
 
 	onUpdate func(model.BackendState)
+	onQuit   func()
 	cmds     chan func()
 	stopCh   chan struct{}
 	doneCh   chan struct{}
@@ -103,6 +104,8 @@ type Supervisor struct {
 	manifest     *updater.Manifest
 	lastSubCheck time.Time
 	lastTick     time.Time
+
+	latestRelease *updater.AppRelease
 }
 
 func New(paths store.AppPaths) *Supervisor {
@@ -131,6 +134,9 @@ func New(paths store.AppPaths) *Supervisor {
 }
 
 func (s *Supervisor) OnUpdate(fn func(model.BackendState)) { s.onUpdate = fn }
+
+// SetOnQuit задаёт колбэк завершения приложения (для самообновления).
+func (s *Supervisor) SetOnQuit(fn func()) { s.onQuit = fn }
 
 // State возвращает последний опубликованный снимок состояния для UI.
 // Сам s.state меняет только цикл супервизора, поэтому чтение идёт из кэша.

@@ -2,7 +2,7 @@ Unicode true
 !include "MUI2.nsh"
 
 !ifndef VERSION
-  !define VERSION "0.4.0"
+  !define VERSION "0.4.1"
 !endif
 
 !define APPNAME "Krilvox"
@@ -41,6 +41,9 @@ VIAddVersionKey /LANG=1033 "CompanyName" "${COMPANY}"
 !insertmacro MUI_LANGUAGE "English"
 
 Section "Install" SecMain
+  ; Обновление поверх запущенной копии: закрываем приложение перед заменой файлов.
+  nsExec::ExecToLog 'taskkill /FI "IMAGENAME eq Krilvox.exe" /F'
+  Sleep 400
   SetOutPath "$INSTDIR"
   File "..\..\dist\Krilvox-win64\Krilvox.exe"
   File "..\..\README.md"
@@ -63,6 +66,12 @@ Section "Install" SecMain
   WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APPNAME}" "QuietUninstallString" '"$INSTDIR\uninstall.exe" /S'
   WriteRegDWORD HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APPNAME}" "NoModify" 1
   WriteRegDWORD HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APPNAME}" "NoRepair" 1
+  ; При тихой установке (самообновление) сразу запускаем новую версию.
+  IfSilent silentRun
+  Goto installDone
+  silentRun:
+    Exec '"$INSTDIR\Krilvox.exe"'
+  installDone:
 SectionEnd
 
 Section "Uninstall"

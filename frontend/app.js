@@ -9,6 +9,8 @@ let state = null;
 let activeTab = "tunnels";
 let modal = null;
 let lastToastId = 0;
+let updateCheckPending = false;
+let updateCheckPrevStatus = "";
 let previewTimer = null;
 let uiLang = "ru";
 const $ = (sel) => document.querySelector(sel);
@@ -54,6 +56,9 @@ const BACKEND_PATTERNS_EN = [
   [/^Автозапуск включён$/, "Startup enabled"],
   [/^Автозапуск выключен$/, "Startup disabled"],
   [/^Автозапуск: (.*)$/, "Startup: $1"],
+  [/^Загрузка обновления…$/, "Downloading update…"],
+  [/^Установка обновления…$/, "Installing update…"],
+  [/^Обновление не требуется$/, "No update needed"],
 ];
 
 function locBackend(s) {
@@ -91,7 +96,7 @@ function loadView() {
   try { v = JSON.parse(localStorage.getItem(VIEW_KEY) || "{}") || {}; } catch (e) { v = {}; }
   return {
     favorites: Array.isArray(v.favorites) ? v.favorites.filter((x) => typeof x === "string") : [],
-    filter: ["all", "working", "offline", "favorites"].includes(v.filter) ? v.filter : "all",
+    filter: ["all", "working", "connected", "offline", "favorites"].includes(v.filter) ? v.filter : "all",
     sort: ["default", "ping", "name", "status"].includes(v.sort) ? v.sort : "default",
     search: typeof v.search === "string" ? v.search : "",
   };
@@ -433,6 +438,7 @@ function renderList() {
   let filtered = profiles.filter((p) => {
     if (listView.filter === "favorites" && !isFav(p.id)) return false;
     if (listView.filter === "working" && !profileWorking(p)) return false;
+    if (listView.filter === "connected" && p.status !== "connected" && p.status !== "connecting") return false;
     if (listView.filter === "offline" && profileWorking(p)) return false;
     if (q) {
       const hay = [p.name, profileServer(p), p.summary || "", p.engineLabel || ""].join(" ").toLowerCase();
@@ -578,7 +584,10 @@ function alertsCard(p) {
 function speedCard(p) {
   return `<section class="card speed-card">
     <div class="card-head">
-      <span class="eyebrow">${esc(t("card.speed"))}</span>
+      <div class="speed-head-left">
+        <span class="eyebrow">${esc(t("card.speed"))}</span>
+        <span class="chart-legend"><span class="legend-item"><i class="legend-dot rx"></i>${esc(t("speed.rx"))}</span><span class="legend-item"><i class="legend-dot tx"></i>${esc(t("speed.tx"))}</span></span>
+      </div>
       <div class="speed-head-right">
         <button class="btn small ghost speedtest-open" data-action="open-speedtest">${esc(t("speedTest.title"))}</button>
         <span class="live"><i class="live-dot ${p.status === "connected" ? "on" : ""}"></i>${esc(t("speed.live"))}</span>
@@ -662,12 +671,13 @@ function fmtAxis(v) {
 let chartRaf = 0;
 let chartKey = "";
 let chartLast = [];
+let chartLastTx = [];
 let chartYKey = "";
 let chartHover = -1;
 let chartSeries = null;
 
-function paintChart(ctx, w, h, vals, maxMbps, style, empty, hoverIdx) {
-  const { accent, rgb, grid, padTop, padBottom, padX } = style;
+function paintChart(ctx, w, h, rxVals, txVals, maxMbps, style, empty, hoverIdx) {
+  const { accent, rgb, grid, padTop, padBottom, padX, tx } = style;
   const baseY = h - padBottom;
   ctx.clearRect(0, 0, w, h);
   ctx.lineWidth = 1;
@@ -682,7 +692,7 @@ function paintChart(ctx, w, h, vals, maxMbps, style, empty, hoverIdx) {
     ctx.beginPath(); ctx.moveTo(x, padTop); ctx.lineTo(x, baseY); ctx.stroke();
     ctx.globalAlpha = 1;
   }
-  if (empty) {
+  if (empty || !rxVals.length) {
     ctx.fillStyle = style.faint;
     ctx.font = "12px 'Segoe UI', Inter, Arial, sans-serif";
     ctx.textAlign = "center";
@@ -691,9 +701,9 @@ function paintChart(ctx, w, h, vals, maxMbps, style, empty, hoverIdx) {
     return;
   }
   const yFor = (v) => padTop + (1 - Math.min(1, v / (maxMbps * 1e6))) * (h - padTop - padBottom);
-  const step = (w - padX * 2) / Math.max(1, vals.length - 1);
-  const pts = vals.map((v, i) => ({ x: padX + i * step, y: yFor(v) }));
-  const trace = () => {
+  const step = (w - padX * 2) / Math.max(1, rxVals.length - 1);
+  const buildPts = (vals) => vals.map((v, i) => ({ x: padX + i * step, y: yFor(v) }));
+  const trace = (pts) => {
     ctx.moveTo(pts[0].x, pts[0].y);
     for (let i = 1; i < pts.length - 1; i++) {
       const xc = (pts[i].x + pts[i + 1].x) / 2;
@@ -703,12 +713,29 @@ function paintChart(ctx, w, h, vals, maxMbps, style, empty, hoverIdx) {
     const last = pts[pts.length - 1];
     ctx.lineTo(last.x, last.y);
   };
+
+  // Отдача (upload) — второй линией, чуть приглушённее.
+  if (txVals && txVals.length) {
+    const ptsTx = buildPts(txVals);
+    ctx.save();
+    ctx.beginPath();
+    trace(ptsTx);
+    ctx.strokeStyle = tx;
+    ctx.lineWidth = 1.7;
+    ctx.lineJoin = "round";
+    ctx.lineCap = "round";
+    ctx.globalAlpha = 0.9;
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  const pts = buildPts(rxVals);
   const grad = ctx.createLinearGradient(0, padTop, 0, baseY);
   grad.addColorStop(0, `rgba(${rgb}, 0.40)`);
   grad.addColorStop(0.55, `rgba(${rgb}, 0.14)`);
   grad.addColorStop(1, `rgba(${rgb}, 0)`);
   ctx.beginPath();
-  trace();
+  trace(pts);
   ctx.lineTo(pts[pts.length - 1].x, baseY);
   ctx.lineTo(pts[0].x, baseY);
   ctx.closePath();
@@ -716,7 +743,7 @@ function paintChart(ctx, w, h, vals, maxMbps, style, empty, hoverIdx) {
   ctx.fill();
   ctx.save();
   ctx.beginPath();
-  trace();
+  trace(pts);
   ctx.strokeStyle = accent;
   ctx.lineWidth = 2;
   ctx.lineJoin = "round";
@@ -725,9 +752,9 @@ function paintChart(ctx, w, h, vals, maxMbps, style, empty, hoverIdx) {
   ctx.shadowBlur = 12;
   ctx.stroke();
   ctx.restore();
-  if (typeof hoverIdx === "number" && hoverIdx >= 0 && hoverIdx < vals.length) {
+
+  if (typeof hoverIdx === "number" && hoverIdx >= 0 && hoverIdx < rxVals.length) {
     const hx = padX + hoverIdx * step;
-    const hy = yFor(vals[hoverIdx]);
     ctx.save();
     ctx.strokeStyle = style.faint;
     ctx.globalAlpha = 0.55;
@@ -737,24 +764,27 @@ function paintChart(ctx, w, h, vals, maxMbps, style, empty, hoverIdx) {
     ctx.lineTo(hx, baseY);
     ctx.stroke();
     ctx.restore();
-    ctx.save();
-    ctx.beginPath();
-    ctx.arc(hx, hy, 4.5, 0, Math.PI * 2);
-    ctx.fillStyle = accent;
-    ctx.shadowColor = accent;
-    ctx.shadowBlur = 10;
-    ctx.fill();
-    ctx.beginPath();
-    ctx.arc(hx, hy, 2, 0, Math.PI * 2);
-    ctx.fillStyle = "#fff";
-    ctx.fill();
-    ctx.restore();
+    const drawDot = (v, color, glow) => {
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(hx, yFor(v), 4.5, 0, Math.PI * 2);
+      ctx.fillStyle = color;
+      if (glow) { ctx.shadowColor = color; ctx.shadowBlur = 10; }
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(hx, yFor(v), 2, 0, Math.PI * 2);
+      ctx.fillStyle = "#fff";
+      ctx.fill();
+      ctx.restore();
+    };
+    if (txVals && txVals.length && typeof txVals[hoverIdx] === "number") drawDot(txVals[hoverIdx], tx, false);
+    drawDot(rxVals[hoverIdx], accent, true);
   }
 }
 
-function rememberChart(vals, hist, maxMbps, useTx, w, h, style) {
+function rememberChart(rxVals, txVals, hist, maxMbps, w, h, style) {
   chartSeries = {
-    vals: vals.slice(), hist: hist || [], maxMbps, useTx, w, h,
+    vals: rxVals.slice(), txVals: (txVals || []).slice(), hist: hist || [], maxMbps, w, h,
     padTop: style.padTop, padBottom: style.padBottom, padX: style.padX, style,
   };
   updateChartTooltip();
@@ -766,7 +796,7 @@ function repaintChartSeries() {
   const ctx = canvas.getContext("2d");
   const dpr = window.devicePixelRatio || 1;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  paintChart(ctx, chartSeries.w, chartSeries.h, chartSeries.vals, chartSeries.maxMbps, chartSeries.style, false, chartHover);
+  paintChart(ctx, chartSeries.w, chartSeries.h, chartSeries.vals, chartSeries.txVals, chartSeries.maxMbps, chartSeries.style, false, chartHover);
 }
 
 function updateChartTooltip() {
@@ -778,8 +808,8 @@ function updateChartTooltip() {
   }
   const pt = chartSeries.hist[chartHover];
   const sec = (chartSeries.hist.length - 1 - chartHover) * 2;
-  tip.innerHTML = `<div class="chart-tip-row"><span>${esc(t("speed.download"))}</span><b>${esc(fmtMbps(pt[0]))} ${esc(t("speed.mbps"))}</b></div>
-    <div class="chart-tip-row"><span>${esc(t("speed.upload"))}</span><b>${esc(fmtMbps(pt[1]))} ${esc(t("speed.mbps"))}</b></div>
+  tip.innerHTML = `<div class="chart-tip-row"><span class="tip-rx">${esc(t("speed.download"))}</span><b>${esc(fmtMbps(pt[0]))} ${esc(t("speed.mbps"))}</b></div>
+    <div class="chart-tip-row"><span class="tip-tx">${esc(t("speed.upload"))}</span><b>${esc(fmtMbps(pt[1]))} ${esc(t("speed.mbps"))}</b></div>
     <div class="chart-tip-time">${esc(t("chart.ago", { s: sec }))}</div>`;
   tip.classList.remove("hidden");
 }
@@ -824,13 +854,11 @@ function drawSpeedChart(p) {
 
   const hist = (p && p.trafficHistory) || [];
   let maxData = 10;
-  let useTx = false;
   for (const pt of hist) {
     if (pt[0] > maxData) maxData = pt[0];
     if (pt[1] > maxData) maxData = pt[1];
   }
-  if (!hist.some((pt) => pt[0] > 0) && hist.some((pt) => pt[1] > 0)) useTx = true;
-  maxData = Math.max(maxData, (p && (useTx ? p.txRateBps : p.rxRateBps)) || 0);
+  maxData = Math.max(maxData, (p && p.rxRateBps) || 0, (p && p.txRateBps) || 0);
   const maxMbps = niceMaxMbps(maxData);
   const unit = t("speed.mbps");
   const yKey = maxMbps + "|" + unit;
@@ -842,52 +870,59 @@ function drawSpeedChart(p) {
   const style = {
     accent: cssVar("--accent") || "#e11d2d",
     rgb: cssVar("--accent-rgb") || "225, 29, 45",
+    tx: cssVar("--chart-tx") || "#8b9099",
     grid: cssVar("--chart-grid") || "#1b1d21",
     faint: cssVar("--chart-faint") || "#7b818b",
     padTop: 8, padBottom: 8, padX: 4,
     emptyText: t("chart.empty"),
   };
-  const vals = hist.map((pt) => useTx ? pt[1] : pt[0]);
-  const same = chartKey === p.id && chartLast.length === vals.length && vals.every((v, i) => Math.abs(v - chartLast[i]) < 1);
+  const rx = hist.map((pt) => pt[0]);
+  const tx = hist.map((pt) => pt[1]);
+  const same = chartKey === p.id && chartLast.length === rx.length && chartLastTx.length === tx.length
+    && rx.every((v, i) => Math.abs(v - chartLast[i]) < 1)
+    && tx.every((v, i) => Math.abs(v - chartLastTx[i]) < 1);
   if (same && !chartRaf) return;
-  if (!vals.length) {
+  if (!rx.length) {
     if (chartRaf) { cancelAnimationFrame(chartRaf); chartRaf = 0; }
     chartSeries = null;
     chartHover = -1;
     updateChartTooltip();
-    paintChart(ctx, w, h, [], maxMbps, style, true);
-    chartKey = p.id; chartLast = [];
+    paintChart(ctx, w, h, [], [], maxMbps, style, true);
+    chartKey = p.id; chartLast = []; chartLastTx = [];
     return;
   }
   if (chartRaf) { cancelAnimationFrame(chartRaf); chartRaf = 0; }
-  const canAnimate = chartKey === p.id && chartLast.length === vals.length && vals.length > 1;
+  const canAnimate = chartKey === p.id && chartLast.length === rx.length && chartLastTx.length === tx.length && rx.length > 1;
   if (canAnimate) {
-    const from = chartLast.slice();
-    const to = vals.slice();
+    const fromRx = chartLast.slice(), toRx = rx.slice();
+    const fromTx = chartLastTx.slice(), toTx = tx.slice();
     const start = performance.now();
     const dur = 420;
     const step = (now) => {
       const t = Math.min(1, (now - start) / dur);
       const e = 1 - Math.pow(1 - t, 3);
-      const cur = to.map((v, i) => from[i] + (v - from[i]) * e);
+      const curRx = toRx.map((v, i) => fromRx[i] + (v - fromRx[i]) * e);
+      const curTx = toTx.map((v, i) => fromTx[i] + (v - fromTx[i]) * e);
       if ($("#speed-canvas") === canvas) {
-        rememberChart(cur, hist, maxMbps, useTx, w, h, style);
-        paintChart(ctx, w, h, cur, maxMbps, style, false, chartHover);
+        rememberChart(curRx, curTx, hist, maxMbps, w, h, style);
+        paintChart(ctx, w, h, curRx, curTx, maxMbps, style, false, chartHover);
       }
       if (t < 1) {
         chartRaf = requestAnimationFrame(step);
       } else {
         chartRaf = 0;
-        chartLast = to;
+        chartLast = toRx;
+        chartLastTx = toTx;
         chartKey = p.id;
       }
     };
     chartRaf = requestAnimationFrame(step);
     return;
   }
-  rememberChart(vals, hist, maxMbps, useTx, w, h, style);
-  paintChart(ctx, w, h, vals, maxMbps, style, false, chartHover);
-  chartLast = vals;
+  rememberChart(rx, tx, hist, maxMbps, w, h, style);
+  paintChart(ctx, w, h, rx, tx, maxMbps, style, false, chartHover);
+  chartLast = rx;
+  chartLastTx = tx;
   chartKey = p.id;
 }
 
@@ -933,6 +968,7 @@ function renderDetails() {
   if (chartRaf) { cancelAnimationFrame(chartRaf); chartRaf = 0; }
   chartKey = "";
   chartLast = [];
+  chartLastTx = [];
   chartYKey = "";
   chartHover = -1;
   chartSeries = null;
@@ -1037,6 +1073,10 @@ function renderModal(force) {
     updateSpeedtestModal();
     return;
   }
+  if (!force && modal.type === "app-update" && root.querySelector(".app-update-box")) {
+    updateAppUpdateModal();
+    return;
+  }
   const ae = document.activeElement;
   if (!force && ae && root.contains(ae)) return;
   if (force) hideEmojiPop();
@@ -1046,11 +1086,11 @@ function renderModal(force) {
     case "subscription-add": html = renderSubAddModal(); break;
     case "subscriptions": html = renderSubscriptionsModal(); break;
     case "routes": html = renderRoutesModal(); break;
-    case "engines": html = renderEnginesModal(); break;
     case "settings": html = renderSettingsModal(); break;
     case "confirm": html = renderConfirmModal(); break;
     case "details": html = renderDetailsModal(); break;
     case "speedtest": html = renderSpeedtestModal(); break;
+    case "app-update": html = renderAppUpdateModal(); break;
   }
   const oldBody = root.querySelector(".modal-body");
   const prevBodyScroll = oldBody ? oldBody.scrollTop : 0;
@@ -1271,48 +1311,6 @@ function renderRoutesModal() {
   return modalShell(t("routes.title"), body, `<button class="btn small" data-action="routes-refresh">${esc(t("routes.refreshSnapshot"))}</button>`, "wide");
 }
 
-/* --- движки --- */
-
-function renderEnginesModal() {
-  const engines = state.engines || [];
-  const appStatus = state.appUpdateStatus ? locBackend(state.appUpdateStatus) : t("appUpdate.hint");
-  const appBlock = `<div class="engine-item app-update-item">
-    <div class="engine-head">
-      <span class="engine-name">Krilvox</span>
-      <span class="hint">${esc(state.appVersion || "")}</span>
-      ${state.updateAvailable && state.latestVersion ? `<span class="badge primary">${esc(t("appUpdate.available", { v: state.latestVersion }))}</span>` : ""}
-    </div>
-    <div class="engine-note">${esc(appStatus)}</div>
-    <div class="sub-actions">
-      <button class="btn small" data-action="app-update-check" ${state.appUpdateBusy ? "disabled" : ""}>${esc(t("appUpdate.check"))}</button>
-      ${state.updateAvailable && (state.releaseDownloadUrl || state.releaseUrl) ? `<button class="btn small primary" data-action="app-update-download">${esc(t("appUpdate.download"))}</button>` : ""}
-    </div>
-  </div>`;
-  const items = engines.map((e) => `
-    <div class="engine-item">
-      <div class="engine-head">
-        <span class="engine-name">${esc(e.title)}</span>
-        ${e.version ? `<span class="hint">${esc(e.version)}</span>` : ""}
-        <span class="badge ${e.ready ? "primary" : ""}">${esc(e.ready ? t("engines.ready") : t("engines.notFound"))}</span>
-      </div>
-      ${e.path ? `<div class="engine-path mono">${esc(e.path)}</div>` : ""}
-      <div class="engine-note">${esc(locBackend(e.note || ""))}</div>
-      <div class="sub-actions">
-        ${e.component === "xray" ? `<button class="btn small" data-action="engine-update" data-value="xray">${esc(t("engines.updateManifest"))}</button>` : ""}
-        ${e.component === "xray" ? `<button class="btn small" data-action="engine-install-file" data-value="xray">${esc(t("engines.installZip"))}</button>` : ""}
-      </div>
-    </div>`).join("");
-  const body = `
-    ${appBlock}
-    <div style="display:flex;gap:8px;align-items:center;margin:12px 0 10px;flex-wrap:wrap">
-      <button class="btn small" data-action="engines-check" ${state.updateBusy ? "disabled" : ""}>${esc(t("engines.check"))}</button>
-      <span class="hint">${esc(state.updateStatus ? locBackend(state.updateStatus) : t("engines.manifestHint"))}</span>
-    </div>
-    ${items}
-  `;
-  return modalShell(t("engines.title"), body, "", "wide");
-}
-
 /* --- настройки --- */
 
 function prefSelect(field, value, options) {
@@ -1322,7 +1320,7 @@ function prefSelect(field, value, options) {
 
 function renderSettingsModal() {
   const f = modal.form;
-  const body = `
+  const body = `<div class="settings-form">
     <div class="group-title">${esc(t("settings.interface"))}</div>
     <div class="field-row"><div class="flabel">${esc(t("settings.language"))}</div><div class="fcontrol">${prefSelect("language", prefs.language, [["ru", "Русский"], ["en", "English"]])}</div></div>
     <div class="field-row"><div class="flabel">${esc(t("settings.theme"))}</div><div class="fcontrol">${prefSelect("theme", prefs.theme, [["light", t("settings.themeLight")], ["dark", t("settings.themeDark")]])}</div></div>
@@ -1344,7 +1342,7 @@ function renderSettingsModal() {
       <button class="btn small danger" data-action="delete-selected" ${state.selectedId ? "" : "disabled"}>${esc(t("common.delete"))}</button>
     </div></div>
     <div class="field-row"><div class="flabel"></div><div class="fcontrol"><button class="btn small danger" data-action="disconnect-all" ${state.connectedAny ? "" : "disabled"}>${esc(t("settings.disconnectAll"))}</button></div></div>
-  `;
+  </div>`;
   const foot = `<button class="btn" data-action="modal-close">${esc(t("common.close"))}</button><button class="btn primary" data-action="settings-save">${esc(t("common.save"))}</button>`;
   return modalShell(t("settings.title"), body, foot, "medium");
 }
@@ -1437,6 +1435,52 @@ function updateSpeedtestModal() {
 
 /* --- о программе --- */
 
+function renderAppUpdateModal() {
+  const st = state || {};
+  const installing = !!st.appUpdateInstalling;
+  const stage = st.appUpdateStage || "";
+  const pct = Math.max(0, Math.min(100, Math.round((st.appUpdateProgress || 0) * 100)));
+  let statusText = st.appUpdateStatus ? locBackend(st.appUpdateStatus) : "";
+  if (installing) {
+    statusText = stage === "install" ? t("appUpdate.installing") : t("appUpdate.downloading", { p: pct });
+  } else if (stage === "done") {
+    statusText = t("appUpdate.done");
+  }
+  const progress = `<div class="speedtest-progress ${installing ? "running" : ""}" id="au-progress" style="${installing ? "" : "display:none"}"><div class="speedtest-bar" id="au-bar" style="width:${stage === "install" ? 100 : pct}%"></div></div>`;
+  const body = `<div class="app-update-box">
+    <div class="app-update-title">${esc(t("appUpdate.availableText", { v: st.latestVersion || "…" }))}</div>
+    <div class="hint">${esc(t("appUpdate.currentText", { v: st.appVersion || "" }))}</div>
+    ${progress}
+    <div class="app-update-status" id="au-status">${esc(statusText)}</div>
+    <div class="hint">${esc(t("appUpdate.restartHint"))}</div>
+  </div>`;
+  const foot = `<button class="btn" data-action="modal-close" ${installing ? "disabled" : ""}>${esc(t("appUpdate.later"))}</button><button class="btn primary" id="au-install" data-action="app-update-install" ${installing ? "disabled" : ""}>${esc(t("appUpdate.install"))}</button>`;
+  return modalShell(t("appUpdate.title"), body, foot, "narrow");
+}
+
+function updateAppUpdateModal() {
+  const st = state || {};
+  const installing = !!st.appUpdateInstalling;
+  const stage = st.appUpdateStage || "";
+  const pct = Math.max(0, Math.min(100, Math.round((st.appUpdateProgress || 0) * 100)));
+  const status = document.getElementById("au-status");
+  if (status) {
+    let text = st.appUpdateStatus ? locBackend(st.appUpdateStatus) : "";
+    if (installing) text = stage === "install" ? t("appUpdate.installing") : t("appUpdate.downloading", { p: pct });
+    else if (stage === "done") text = t("appUpdate.done");
+    status.textContent = text;
+  }
+  const bar = document.getElementById("au-bar");
+  if (bar) bar.style.width = (stage === "install" ? 100 : pct) + "%";
+  const prog = document.getElementById("au-progress");
+  if (prog) {
+    prog.style.display = installing ? "" : "none";
+    prog.classList.toggle("running", installing);
+  }
+  const btn = document.getElementById("au-install");
+  if (btn) btn.disabled = installing;
+}
+
 function renderAbout() {
   const el = $("#about-panel");
   if (!el || !state) return;
@@ -1447,7 +1491,11 @@ function renderAbout() {
       <span class="about-eng-name">${esc(e.title)}</span>
       ${e.version ? `<span class="hint">${esc(e.version)}</span>` : ""}
       <span class="badge ${e.ready ? "primary" : ""}">${esc(e.ready ? t("engines.ready") : t("engines.notFound"))}</span>
+      <div class="about-eng-extra">${e.path ? `<span class="hint mono">${esc(e.path)}</span>` : ""}${e.note ? `<span class="hint">${esc(locBackend(e.note))}</span>` : ""}</div>
     </div>`).join("");
+  const xrayBtns = engines.some((e) => e.component === "xray")
+    ? `<button class="btn small" data-action="engine-update" data-value="xray">${esc(t("engines.updateManifest"))}</button><button class="btn small" data-action="engine-install-file" data-value="xray">${esc(t("engines.installZip"))}</button>`
+    : "";
   el.innerHTML = `<div class="card about-hero">
       <div class="about-badge"><img src="shield.png" alt="" /></div>
       <div class="about-main">
@@ -1456,13 +1504,20 @@ function renderAbout() {
         <div class="about-desc">${esc(t("about.desc"))}</div>
         <div class="about-actions">
           <button class="btn primary" data-action="app-update-check" ${state.appUpdateBusy ? "disabled" : ""}>${esc(t("appUpdate.check"))}</button>
-          ${state.updateAvailable && (state.releaseDownloadUrl || state.releaseUrl) ? `<button class="btn" data-action="app-update-download">${esc(t("appUpdate.download"))}</button>` : ""}
+          ${state.updateAvailable ? `<button class="btn" data-action="open-app-update">${esc(t("appUpdate.openModal"))}</button>` : ""}
           <button class="btn" data-action="open-repo">${esc(t("about.repo"))}</button>
         </div>
         ${status ? `<div class="about-status">${esc(status)}</div>` : ""}
       </div>
     </div>
-    <div class="group"><div class="group-title">${esc(t("about.engines"))}</div><div class="about-engines">${lines || `<div class="hint">—</div>`}</div></div>
+    <div class="group"><div class="group-title">${esc(t("about.engines"))}</div><div class="about-engines">${lines || `<div class="hint">—</div>`}</div>
+      <div class="sub-actions" style="margin-top:10px">
+        <button class="btn small" data-action="engines-check" ${state.updateBusy ? "disabled" : ""}>${esc(t("engines.check"))}</button>
+        ${xrayBtns}
+      </div>
+      ${state.updateStatus ? `<div class="hint" style="margin-top:6px">${esc(locBackend(state.updateStatus))}</div>` : ""}
+      <div class="hint" style="margin-top:4px">${esc(t("engines.manifestHint"))}</div>
+    </div>
     <div class="about-foot">${esc(t("about.foot"))}</div>`;
 }
 
@@ -1476,6 +1531,10 @@ function renderConfirmModal() {
 
 function applyState(st) {
   state = st;
+  if (updateCheckPending && !st.appUpdateBusy && st.appUpdateStatus !== updateCheckPrevStatus) {
+    updateCheckPending = false;
+    if (st.updateAvailable) openModal({ type: "app-update" });
+  }
   syncPrefsFromState(st);
   renderList();
   const sel = window.getSelection ? window.getSelection() : null;
@@ -1525,24 +1584,28 @@ function showContextMenu(x, y, p) {
   m.style.top = Math.max(8, Math.min(y, window.innerHeight - m.offsetHeight - 8)) + "px";
 }
 
+function switchTab(value) {
+  activeTab = value;
+  document.querySelectorAll(".tab").forEach((tab) => tab.classList.toggle("active", tab.dataset.tab === value));
+  $("#view-tunnels").classList.toggle("hidden", value !== "tunnels");
+  $("#view-logs").classList.toggle("hidden", value !== "logs");
+  $("#view-about").classList.toggle("hidden", value !== "about");
+  if (value === "logs") {
+    const el = $("#log-list");
+    const auto = $("#logs-autoscroll");
+    if (el && (!auto || auto.checked)) el.scrollTop = el.scrollHeight;
+  } else if (value === "about") {
+    renderAbout();
+  } else {
+    const p = state && (state.profiles || []).find((x) => x.id === state.selectedId);
+    if (p) requestAnimationFrame(() => drawSpeedChart(p));
+  }
+}
+
 async function doAction(action, value, el) {
   switch (action) {
     case "tab":
-      activeTab = value;
-      document.querySelectorAll(".tab").forEach((tab) => tab.classList.toggle("active", tab.dataset.tab === value));
-      $("#view-tunnels").classList.toggle("hidden", value !== "tunnels");
-      $("#view-logs").classList.toggle("hidden", value !== "logs");
-      $("#view-about").classList.toggle("hidden", value !== "about");
-      if (value === "logs") {
-        const el = $("#log-list");
-        const auto = $("#logs-autoscroll");
-        if (el && (!auto || auto.checked)) el.scrollTop = el.scrollHeight;
-      } else if (value === "about") {
-        renderAbout();
-      } else {
-        const p = state && (state.profiles || []).find((x) => x.id === state.selectedId);
-        if (p) requestAnimationFrame(() => drawSpeedChart(p));
-      }
+      switchTab(value);
       break;
     case "toggle-lang":
       setPrefs({ language: prefs.language === "ru" ? "en" : "ru" });
@@ -1567,6 +1630,7 @@ async function doAction(action, value, el) {
     }
     case "select":
       call("Select", value);
+      if (activeTab !== "tunnels") switchTab("tunnels");
       break;
     case "connect":
       call("Connect", value);
@@ -1618,9 +1682,6 @@ async function doAction(action, value, el) {
       call("Refresh");
       openModal({ type: "routes" });
       break;
-    case "open-engines":
-      openModal({ type: "engines" });
-      break;
     case "open-settings":
       openModal({ type: "settings", form: { killSwitch: !!(state && state.killSwitchSetting), autoStart: !!(state && state.autoStartSetting), manifestUrl: (state && state.manifestUrl) || "" } });
       break;
@@ -1662,6 +1723,7 @@ async function doAction(action, value, el) {
       break;
     case "sub-member-select":
       call("Select", value);
+      if (activeTab !== "tunnels") switchTab("tunnels");
       break;
     case "routes-refresh":
       call("Refresh");
@@ -1710,7 +1772,15 @@ async function doAction(action, value, el) {
       call("CheckUpdates");
       break;
     case "app-update-check":
+      updateCheckPending = true;
+      updateCheckPrevStatus = (state && state.appUpdateStatus) || "";
       call("CheckAppUpdate");
+      break;
+    case "open-app-update":
+      openModal({ type: "app-update" });
+      break;
+    case "app-update-install":
+      call("InstallAppUpdate");
       break;
     case "app-update-download": {
       const url = state && (state.releaseDownloadUrl || state.releaseUrl);
@@ -1858,6 +1928,7 @@ document.addEventListener("dblclick", (ev) => {
   }
   const row = ev.target.closest(".tunnel-row");
   if (!row || !state) return;
+  if (activeTab !== "tunnels") switchTab("tunnels");
   const p = (state.profiles || []).find((x) => x.id === row.dataset.value);
   if (!p) return;
   if (p.status === "connected") call("Disconnect", p.id);
@@ -1870,6 +1941,7 @@ document.addEventListener("contextmenu", (ev) => {
   ev.preventDefault();
   const p = (state.profiles || []).find((x) => x.id === row.dataset.value);
   if (!p) return;
+  if (activeTab !== "tunnels") switchTab("tunnels");
   call("Select", p.id);
   showContextMenu(ev.clientX, ev.clientY, p);
 });
@@ -2002,10 +2074,20 @@ document.addEventListener("pointerdown", (ev) => {
 
 window.addEventListener("wheel", (ev) => {
   if (ev.ctrlKey || ev.metaKey) { ev.preventDefault(); return; }
-  // Основная панель не должна «резиниться» при скролле тачпадом:
-  // блокируем прокрутку, пока содержимое целиком помещается в окне.
-  const dp = ev.target && ev.target.closest && ev.target.closest("#details-panel");
-  if (dp && dp.scrollHeight <= dp.clientHeight + 1) ev.preventDefault();
+  // Убираем «резиновый» скролл и прокрутку страницы за пределы списка:
+  // колесо/тачпад не должны уходить за границы ближайшего скролл-контейнера.
+  let sc = ev.target;
+  while (sc && sc !== document.body && sc !== document.documentElement) {
+    if (sc.nodeType === 1) {
+      const cs = getComputedStyle(sc);
+      if (/(auto|scroll)/.test(cs.overflowY) && sc.scrollHeight > sc.clientHeight + 1) break;
+    }
+    sc = sc.parentElement;
+  }
+  if (!sc || sc === document.body || sc === document.documentElement) { ev.preventDefault(); return; }
+  const atTop = sc.scrollTop <= 0;
+  const atBottom = sc.scrollTop + sc.clientHeight >= sc.scrollHeight - 1;
+  if ((ev.deltaY < 0 && atTop) || (ev.deltaY > 0 && atBottom)) ev.preventDefault();
 }, { passive: false });
 
 /* ---------- Старт ---------- */

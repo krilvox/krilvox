@@ -103,6 +103,27 @@ func versionParts(v string) []int {
 	return out
 }
 
+// AssetDownloadURL выбирает файл обновления под текущую платформу.
+func (r *AppRelease) AssetDownloadURL(goos, goarch string) string {
+	var suffix string
+	switch goos {
+	case "windows":
+		suffix = "-win64-setup.exe"
+	case "linux":
+		suffix = "-linux-amd64"
+	case "darwin":
+		suffix = "-macos-" + goarch + ".dmg"
+	}
+	if suffix != "" {
+		for _, a := range r.Assets {
+			if strings.HasSuffix(strings.ToLower(a.Name), strings.ToLower(suffix)) {
+				return a.BrowserDownloadURL
+			}
+		}
+	}
+	return ""
+}
+
 // SetupDownloadURL — ссылка на установщик Windows из релиза (или страница релиза).
 func (r *AppRelease) SetupDownloadURL() string {
 	for _, a := range r.Assets {

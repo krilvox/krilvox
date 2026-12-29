@@ -4,7 +4,7 @@ package model
 import "strings"
 
 // AppVersion — версия приложения (синхронизируется с тегом релиза).
-const AppVersion = "0.4.0"
+const AppVersion = "0.4.1"
 
 type EngineKind string
 
@@ -207,40 +207,43 @@ type SpeedTestView struct {
 }
 
 type BackendState struct {
-	SpeedTest          SpeedTestView      `json:"speedTest"`
-	Profiles           []ProfileView      `json:"profiles"`
-	SelectedID         string             `json:"selectedId"`
-	Subscriptions      []SubscriptionView `json:"subscriptions"`
-	SubscriptionBusy   bool               `json:"subscriptionBusy"`
-	Plan               PlanView           `json:"plan"`
-	ConnectedAny       bool               `json:"connectedAny"`
-	PrimaryName        string             `json:"primaryName"`
-	DNS                []string           `json:"dns"`
-	Admin              bool               `json:"admin"`
-	Supported          bool               `json:"supported"`
-	PlatformNote       string             `json:"platformNote"`
-	KillSwitchSetting  bool               `json:"killSwitchSetting"`
-	AutoStartSetting   bool               `json:"autoStartSetting"`
-	KillSwitchActive   bool               `json:"killSwitchActive"`
-	KillSwitchError    string             `json:"killSwitchError"`
-	Wsl                WslStatus          `json:"wsl"`
-	Engines            []EngineView       `json:"engines"`
-	ManifestURL        string             `json:"manifestUrl"`
-	Logs               []LogEntry         `json:"logs"`
-	Busy               string             `json:"busy"`
-	Toast              *Toast             `json:"toast,omitempty"`
-	UpdateBusy         bool               `json:"updateBusy"`
-	UpdateStatus       string             `json:"updateStatus"`
-	AppVersion         string             `json:"appVersion"`
-	AppUpdateBusy      bool               `json:"appUpdateBusy"`
-	AppUpdateStatus    string             `json:"appUpdateStatus"`
-	LatestVersion      string             `json:"latestVersion"`
-	UpdateAvailable    bool               `json:"updateAvailable"`
-	ReleaseURL         string             `json:"releaseUrl"`
-	ReleaseDownloadURL string             `json:"releaseDownloadUrl"`
-	Language           string             `json:"language"`
-	Theme              string             `json:"theme"`
-	Accent             string             `json:"accent"`
+	SpeedTest           SpeedTestView      `json:"speedTest"`
+	Profiles            []ProfileView      `json:"profiles"`
+	SelectedID          string             `json:"selectedId"`
+	Subscriptions       []SubscriptionView `json:"subscriptions"`
+	SubscriptionBusy    bool               `json:"subscriptionBusy"`
+	Plan                PlanView           `json:"plan"`
+	ConnectedAny        bool               `json:"connectedAny"`
+	PrimaryName         string             `json:"primaryName"`
+	DNS                 []string           `json:"dns"`
+	Admin               bool               `json:"admin"`
+	Supported           bool               `json:"supported"`
+	PlatformNote        string             `json:"platformNote"`
+	KillSwitchSetting   bool               `json:"killSwitchSetting"`
+	AutoStartSetting    bool               `json:"autoStartSetting"`
+	KillSwitchActive    bool               `json:"killSwitchActive"`
+	KillSwitchError     string             `json:"killSwitchError"`
+	Wsl                 WslStatus          `json:"wsl"`
+	Engines             []EngineView       `json:"engines"`
+	ManifestURL         string             `json:"manifestUrl"`
+	Logs                []LogEntry         `json:"logs"`
+	Busy                string             `json:"busy"`
+	Toast               *Toast             `json:"toast,omitempty"`
+	UpdateBusy          bool               `json:"updateBusy"`
+	UpdateStatus        string             `json:"updateStatus"`
+	AppVersion          string             `json:"appVersion"`
+	AppUpdateBusy       bool               `json:"appUpdateBusy"`
+	AppUpdateStatus     string             `json:"appUpdateStatus"`
+	AppUpdateInstalling bool               `json:"appUpdateInstalling"`
+	AppUpdateProgress   float64            `json:"appUpdateProgress"`
+	AppUpdateStage      string             `json:"appUpdateStage"`
+	LatestVersion       string             `json:"latestVersion"`
+	UpdateAvailable     bool               `json:"updateAvailable"`
+	ReleaseURL          string             `json:"releaseUrl"`
+	ReleaseDownloadURL  string             `json:"releaseDownloadUrl"`
+	Language            string             `json:"language"`
+	Theme               string             `json:"theme"`
+	Accent              string             `json:"accent"`
 }
 
 func (s *BackendState) Selected() *ProfileView {
