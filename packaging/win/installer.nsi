@@ -1,8 +1,8 @@
-Unicode true
+﻿Unicode true
 !include "MUI2.nsh"
 
 !ifndef VERSION
-  !define VERSION "0.5.0"
+  !define VERSION "0.5.1"
 !endif
 
 !define APPNAME "Krilvox"
@@ -42,7 +42,8 @@ VIAddVersionKey /LANG=1033 "CompanyName" "${COMPANY}"
 
 Section "Install" SecMain
   ; Обновление поверх запущенной копии: закрываем приложение перед заменой файлов.
-  nsExec::ExecToLog 'taskkill /FI "IMAGENAME eq Krilvox.exe" /F'
+  nsExec::Exec 'taskkill /FI "IMAGENAME eq Krilvox.exe" /F'
+  Pop $0
   Sleep 400
   SetOutPath "$INSTDIR"
   File "..\..\dist\Krilvox-win64\Krilvox.exe"
@@ -75,7 +76,8 @@ Section "Install" SecMain
 SectionEnd
 
 Section "Uninstall"
-  nsExec::ExecToLog 'taskkill /FI "IMAGENAME eq Krilvox.exe" /F'
+  nsExec::Exec 'taskkill /FI "IMAGENAME eq Krilvox.exe" /F'
+  Pop $0
   Delete "$INSTDIR\Krilvox.exe"
   Delete "$INSTDIR\README.md"
   Delete "$INSTDIR\manifest.example.json"

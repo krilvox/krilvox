@@ -428,18 +428,9 @@ function renderList() {
   if (sortSel && sortSel.value !== listView.sort) sortSel.value = listView.sort;
   const searchEl = $("#tunnel-search");
   if (searchEl && document.activeElement !== searchEl && searchEl.value !== listView.search) searchEl.value = listView.search;
-  document.querySelectorAll(".filter-chip").forEach((chip) => chip.classList.toggle("active", chip.dataset.value === listView.filter));
   const profiles = state.profiles || [];
-  const listKey = uiLang + "|" + (state.selectedId || "") + "|" + listView.filter + "|" + listView.sort + "|" + listView.search + "|" + listView.favorites.join(",") + "|" + profiles.map((p) => [p.id, p.name, p.status || "", p.latencyMs || 0, p.subscriptionId || "", p.summary || "", p.engineLabel || ""].join("~")).join("|");
-  if (listKey === lastListKey) return;
-  lastListKey = listKey;
-  const prevScroll = el.scrollTop;
-  if (!profiles.length) {
-    el.innerHTML = `<div class="empty-hint">${esc(t("list.empty1"))}<br>${esc(t("list.empty2"))}</div>`;
-    return;
-  }
   const q = listView.search.trim().toLowerCase();
-  let filtered = profiles.filter((p) => {
+  const filtered = sortProfiles(profiles.filter((p) => {
     if (listView.filter === "favorites" && !isFav(p.id)) return false;
     if (listView.filter === "working" && !profileWorking(p)) return false;
     if (listView.filter === "connected" && p.status !== "connected" && p.status !== "connecting") return false;
@@ -449,8 +440,17 @@ function renderList() {
       if (!hay.includes(q)) return false;
     }
     return true;
-  });
-  filtered = sortProfiles(filtered);
+  }));
+  updateFilterButton(filtered.length, profiles.length, q);
+  renderFilterMenu();
+  const listKey = uiLang + "|" + (state.selectedId || "") + "|" + listView.filter + "|" + listView.sort + "|" + listView.search + "|" + listView.favorites.join(",") + "|" + filtered.map((p) => [p.id, p.name, p.status || "", p.latencyMs || 0, p.subscriptionId || "", p.summary || "", p.engineLabel || ""].join("~")).join("|");
+  if (listKey === lastListKey) return;
+  lastListKey = listKey;
+  const prevScroll = el.scrollTop;
+  if (!profiles.length) {
+    el.innerHTML = `<div class="empty-hint">${esc(t("list.empty1"))}<br>${esc(t("list.empty2"))}</div>`;
+    return;
+  }
   if (!filtered.length) {
     el.innerHTML = `<div class="empty-hint">${esc(t("list.noMatch"))}</div>`;
     el.scrollTop = prevScroll;
@@ -458,6 +458,63 @@ function renderList() {
   }
   el.innerHTML = filtered.map(tunnelRowHtml).join("");
   el.scrollTop = prevScroll;
+}
+
+/* ---------- Фильтр списка ---------- */
+
+const FILTER_KEYS = {
+  all: "filter.all",
+  working: "filter.working",
+  connected: "filter.connected",
+  offline: "filter.offline",
+  favorites: "filter.favorites",
+};
+
+function filterOptions() {
+  return ["all", "working", "connected", "offline", "favorites"];
+}
+
+function updateFilterButton(count, total, query) {
+  const btn = $("#filter-toggle");
+  if (!btn) return;
+  const badge = $("#filter-count");
+  const filtering = listView.filter !== "all" || !!query;
+  btn.classList.toggle("has-filter", filtering);
+  if (badge) {
+    badge.textContent = String(count);
+    badge.classList.toggle("hidden", !filtering);
+  }
+  const label = listView.filter !== "all" ? t(FILTER_KEYS[listView.filter]) : t("filter.title");
+  btn.title = filtering ? `${label}: ${count}` : t("filter.title");
+  btn.setAttribute("aria-label", btn.title);
+}
+
+function renderFilterMenu() {
+  const menu = $("#filter-menu");
+  if (!menu) return;
+  const profiles = state ? (state.profiles || []) : [];
+  menu.innerHTML = filterOptions().map((key) => {
+    const active = listView.filter === key;
+    const count = profiles.filter((p) => {
+      if (key === "favorites") return isFav(p.id);
+      if (key === "working") return profileWorking(p);
+      if (key === "connected") return p.status === "connected" || p.status === "connecting";
+      if (key === "offline") return !profileWorking(p);
+      return true;
+    }).length;
+    return `<button class="menu-item filter-option ${active ? "active" : ""}" data-action="set-filter" data-value="${esc(key)}">
+      <span class="filter-check">${active ? '<svg viewBox="0 0 16 16" width="12" height="12" fill="none"><path d="M3.2 8.4l3 3 6.6-7" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>' : ""}</span>
+      <span class="filter-label">${esc(t(FILTER_KEYS[key]))}</span>
+      <span class="filter-num">${count}</span>
+    </button>`;
+  }).join("");
+}
+
+function closeFilterMenu() {
+  const menu = $("#filter-menu");
+  if (menu) menu.classList.add("hidden");
+  const btn = $("#filter-toggle");
+  if (btn) btn.classList.remove("open");
 }
 
 /* ---------- Панель деталей ---------- */
@@ -1071,6 +1128,7 @@ function openModal(m) {
   if (m.type === "settings") m.origPrefs = { ...prefs };
   hideEmojiPop();
   closeAddMenu();
+  closeFilterMenu();
   renderModal(true);
 }
 
@@ -1778,10 +1836,25 @@ async function doAction(action, value, el) {
       call("Refresh");
       break;
     case "filter":
-      listView.filter = value;
+    case "set-filter":
+      listView.filter = ["all", "working", "connected", "offline", "favorites"].includes(value) ? value : "all";
       saveView();
+      closeFilterMenu();
       renderList();
       break;
+    case "toggle-filter-menu": {
+      const menu = $("#filter-menu");
+      const btn = el;
+      const open = menu.classList.toggle("hidden") === false;
+      btn.classList.toggle("open", open);
+      if (open) {
+        renderFilterMenu();
+        const r = btn.getBoundingClientRect();
+        menu.style.left = Math.max(8, Math.min(r.right - menu.offsetWidth, window.innerWidth - menu.offsetWidth - 8)) + "px";
+        menu.style.top = Math.min(r.bottom + 6, window.innerHeight - menu.offsetHeight - 8) + "px";
+      }
+      break;
+    }
     case "toggle-fav":
       toggleFav(value);
       break;
@@ -1956,6 +2029,8 @@ document.addEventListener("click", (ev) => {
   }
   const cmenu = $("#context-menu");
   if (!cmenu.classList.contains("hidden") && !ev.target.closest("#context-menu")) hideContextMenu();
+  const fmenu = $("#filter-menu");
+  if (fmenu && !fmenu.classList.contains("hidden") && !ev.target.closest("#filter-menu") && !ev.target.closest('#filter-toggle')) closeFilterMenu();
   const menu = $("#add-menu");
   if (!menu.classList.contains("hidden") && ev.target.closest("#add-menu .menu-item")) closeAddMenu();
   else if (!menu.classList.contains("hidden") && !ev.target.closest("#add-menu") && !ev.target.closest('[data-action="toggle-add-menu"]')) closeAddMenu();
@@ -2106,7 +2181,7 @@ document.addEventListener("mouseleave", (ev) => {
 }, true);
 
 // Волновой эффект нажатия на кнопки.
-const RIPPLE_SEL = ".btn, .hero-btn, .icon-ghost, .tool-btn, .add-button, .tb-btn, .nav-item, .filter-chip, .modal-close";
+const RIPPLE_SEL = ".btn, .hero-btn, .icon-ghost, .tool-btn, .add-button, .tb-btn, .nav-item, .search-filter-btn, .modal-close";
 document.addEventListener("pointerdown", (ev) => {
   const el = ev.target.closest && ev.target.closest(RIPPLE_SEL);
   if (!el || el.disabled) return;

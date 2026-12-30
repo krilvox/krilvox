@@ -8,9 +8,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Release version without the v prefix (for example 0.5.0)'
+        description: 'Release version without the v prefix (for example 0.5.1)'
         required: true
-        default: '0.5.0'
+        default: '0.5.1'
 
 permissions:
   contents: read
@@ -86,7 +86,7 @@ jobs:
         shell: pwsh
         run: |
           $version = "${{ github.ref_type == 'tag' && github.ref_name || inputs.version }}".TrimStart("v")
-          if ([string]::IsNullOrEmpty($version)) { $version = "0.5.0" }
+          if ([string]::IsNullOrEmpty($version)) { $version = "0.5.1" }
           $makensis = "C:\Program Files (x86)\NSIS\makensis.exe"
           if (-not (Test-Path $makensis)) {
             choco install nsis -y --no-progress
@@ -124,7 +124,7 @@ jobs:
           set -euo pipefail
           VERSION="${{ github.ref_type == 'tag' && github.ref_name || inputs.version }}"
           VERSION="${VERSION#v}"
-          if [ -z "$VERSION" ]; then VERSION="0.5.0"; fi
+          if [ -z "$VERSION" ]; then VERSION="0.5.1"; fi
           cp dist/Krilvox-linux-amd64/Krilvox "dist/Krilvox-${VERSION}-linux-amd64"
           chmod +x "dist/Krilvox-${VERSION}-linux-amd64"
       - uses: actions/upload-artifact@v4
@@ -147,7 +147,7 @@ jobs:
           set -euo pipefail
           VERSION="${{ github.ref_type == 'tag' && github.ref_name || inputs.version }}"
           VERSION="${VERSION#v}"
-          if [ -z "$VERSION" ]; then VERSION="0.5.0"; fi
+          if [ -z "$VERSION" ]; then VERSION="0.5.1"; fi
 
           mkdir -p build/icon.iconset
           mk() { sips -z "$1" "$1" assets/krilvox.png --out "build/icon.iconset/$2" >/dev/null; }
@@ -222,7 +222,7 @@ jobs:
           set -euo pipefail
           VERSION="${{ github.ref_type == 'tag' && github.ref_name || inputs.version }}"
           VERSION="${VERSION#v}"
-          if [ -z "$VERSION" ]; then VERSION="0.5.0"; fi
+          if [ -z "$VERSION" ]; then VERSION="0.5.1"; fi
           TAG="v${VERSION}"
           cat > notes.md <<EOF
           ## Krilvox ${VERSION}
@@ -234,7 +234,9 @@ jobs:
           - After connecting, Krilvox verifies that the tunnel route is actually present in the system routing table; a missing route is restored automatically while connected.
           - WireGuard/AmneziaWG connections verify a real handshake before reporting Connected, and background handshake probes no longer run concurrently with an active tunnel using the same key.
 
-          ### Downloads
+          - The tunnel filter moved into an icon next to the search box: it opens a filter list and shows the number of filtered tunnels when a filter or search is active.
+- Installer no longer prints garbled taskkill output during installation or uninstallation.
+### Downloads
           - **Windows (x64)** — installer \`Krilvox-${VERSION}-win64-setup.exe\`: Install to Program Files, shortcuts and uninstaller included; Xray, wintun and Xray-core are embedded in the binary.
           - **Linux (x64)** — preview build: the network layer (tunnels, routes, kill switch) is Windows-only.
           - **macOS (arm64, x64)** — preview build (\`.dmg\`): the network layer is Windows-only.
@@ -271,7 +273,7 @@ jobs:
           set -euo pipefail
           VERSION="${{ github.ref_type == 'tag' && github.ref_name || inputs.version }}"
           VERSION="${VERSION#v}"
-          if [ -z "$VERSION" ]; then VERSION="0.5.0"; fi
+          if [ -z "$VERSION" ]; then VERSION="0.5.1"; fi
           TAG="v${VERSION}"
           cd artifacts
           ls -la
