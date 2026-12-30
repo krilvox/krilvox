@@ -69,9 +69,12 @@ jobs:
           tar -xzf tor-expert.tar.gz -C tor-tmp
           $torExe = Get-ChildItem tor-tmp -Recurse -Filter tor.exe | Select-Object -First 1
           if (-not $torExe) { throw "tor.exe not found in Tor expert bundle" }
-          $torDir = $torExe.DirectoryName
           New-Item -ItemType Directory -Force internal/embedded/files/tor | Out-Null
-          Copy-Item $torExe.FullName, (Join-Path $torDir "geoip"), (Join-Path $torDir "geoip6") internal/embedded/files/tor/
+          Copy-Item $torExe.FullName internal/embedded/files/tor/tor.exe
+          foreach ($name in @("geoip", "geoip6")) {
+            $f = Get-ChildItem tor-tmp -Recurse -Filter $name | Select-Object -First 1
+            if ($f) { Copy-Item $f.FullName (Join-Path "internal/embedded/files/tor" $name) }
+          }
       - name: Собрать Krilvox.exe
         shell: pwsh
         run: |
