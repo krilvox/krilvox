@@ -119,7 +119,8 @@ func Snapshot() (NetSnapshot, error) {
 						IfIndex: r.InterfaceIndex, Alias: aliasOf[r.InterfaceIndex], Family: fam.name,
 						NextHop: nh.String(), RouteMetric: metric,
 					})
-					continue
+					// Маршрут по умолчанию тоже попадает в Routes: HasRoute
+					// проверяет наличие 0.0.0.0/0 через интерфейс туннеля.
 				}
 				ipnet := r.DestinationPrefix.IPNet()
 				if ipnet.IP == nil {
