@@ -149,7 +149,7 @@ jobs:
             CGO_ENABLED=1 GOARCH="$ARCH" go build -tags production -ldflags "-s -w" -o "$OUT/Krilvox" .
 
             APP="$OUT/Krilvox.app"
-            mkdir -p "$APP/Contents/MacOS"
+            mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
             cp "$OUT/Krilvox" "$APP/Contents/MacOS/Krilvox"
             cp build/icon.icns "$APP/Contents/Resources/icon.icns"
             cp README.md packaging/manifest.example.json "$APP/Contents/Resources/"
