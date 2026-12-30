@@ -20,7 +20,7 @@ import (
 
 const (
 	// BundleVersion — версия Tor Expert Bundle, встроенного в релизную сборку.
-	BundleVersion = "15.0.11"
+	BundleVersion = "16.0"
 	// ListenAddr — локальный SOCKS5-прокси Tor.
 	ListenAddr = "127.0.0.1:9050"
 )

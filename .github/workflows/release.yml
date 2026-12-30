@@ -18,7 +18,8 @@ permissions:
 env:
   XRAY_VERSION: '26.12.22'
   AWG_VERSION: '3.1.20260814'
-  TOR_VERSION: '15.0.11'
+  TOR_VERSION: '16.0'
+  TOR_BUNDLE_SHA256: '2ee123e9167318a3742778ff704e75f01d4780f05a14522d451fe011011077c4'
 
 jobs:
   test:
@@ -59,16 +60,18 @@ jobs:
         shell: pwsh
         run: |
           $torVer = "${{ env.TOR_VERSION }}"
-          $torUrl = "https://dist.torproject.org/torbrowser/$torVer/tor-expert-bundle-windows-x86_64-$torVer.tar.gz"
+          $torUrl = "https://archive.torproject.org/tor-package-archive/torbrowser/$torVer/tor-expert-bundle-windows-x86_64-$torVer.tar.gz"
           Invoke-WebRequest -Uri $torUrl -OutFile tor-expert.tar.gz
-          Invoke-WebRequest -Uri "$torUrl.sha256sum" -OutFile tor-expert.sha256sum
-          $expected = ((Get-Content tor-expert.sha256sum -Raw).Trim() -split '\s+')[0].ToLower()
+          $expected = "${{ env.TOR_BUNDLE_SHA256 }}".ToLower()
           $actual = (Get-FileHash tor-expert.tar.gz -Algorithm SHA256).Hash.ToLower()
           if ($actual -ne $expected) { throw "Tor archive hash mismatch: $actual != $expected" }
           New-Item -ItemType Directory -Force tor-tmp | Out-Null
           tar -xzf tor-expert.tar.gz -C tor-tmp
+          $torExe = Get-ChildItem tor-tmp -Recurse -Filter tor.exe | Select-Object -First 1
+          if (-not $torExe) { throw "tor.exe not found in Tor expert bundle" }
+          $torDir = $torExe.DirectoryName
           New-Item -ItemType Directory -Force internal/embedded/files/tor | Out-Null
-          Copy-Item tor-tmp/tor/tor.exe, tor-tmp/tor/geoip, tor-tmp/tor/geoip6 internal/embedded/files/tor/
+          Copy-Item $torExe.FullName, (Join-Path $torDir "geoip"), (Join-Path $torDir "geoip6") internal/embedded/files/tor/
       - name: Собрать Krilvox.exe
         shell: pwsh
         run: |

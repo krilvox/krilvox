@@ -66,6 +66,14 @@ func (s *Supervisor) finishAppUpdate(rel *updater.AppRelease, err error, silent 
 	s.refreshView()
 }
 
+// updateLaunchScript возвращает PowerShell-команду, которая ждёт выхода
+// приложения и запускает установщик в тихом режиме. Путь передаётся в
+// одинарных кавычках, поэтому пробелы и спецсимволы не ломают запуск.
+func updateLaunchScript(file string) string {
+	quoted := strings.ReplaceAll(file, "'", "''")
+	return fmt.Sprintf("Start-Sleep -Seconds 3; Start-Process -FilePath '%s' -ArgumentList '/S'", quoted)
+}
+
 func normalizeVersion(tag string) string {
 	return strings.TrimPrefix(strings.TrimSpace(tag), "v")
 }
@@ -207,8 +215,7 @@ func (s *Supervisor) installDownloadedUpdate(file string) {
 	case "windows":
 		s.appUpdateProgress(1, "install", "Установка обновления…")
 		// Даём интерфейсу показать статус, затем выходим и запускаем установщик.
-		script := fmt.Sprintf(`ping -n 3 127.0.0.1 >NUL & start "" "%s" /S`, file)
-		if err := exec.Command("cmd", "/C", script).Start(); err != nil {
+		if err := startHiddenPowerShell(updateLaunchScript(file)); err != nil {
 			s.failAppUpdate(err.Error())
 			return
 		}
