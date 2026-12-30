@@ -106,28 +106,37 @@ type Supervisor struct {
 	lastTick     time.Time
 
 	latestRelease *updater.AppRelease
+
+	// connectedWant — профили, которые должны быть подключены (сохраняется
+	// между запусками, чтобы после перезагрузки ПК восстановить VPN).
+	connectedWant   map[string]bool
+	restoreQueue    []string
+	restoreAttempts map[string]int
+	restoreAt       time.Time
 }
 
 func New(paths store.AppPaths) *Supervisor {
 	st := store.New(paths)
 	s := &Supervisor{
-		paths:          paths,
-		store:          st,
-		engine:         engine.NewManager(paths),
-		cmds:           make(chan func(), 64),
-		stopCh:         make(chan struct{}),
-		doneCh:         make(chan struct{}),
-		running:        map[string]*Running{},
-		connecting:     map[string]bool{},
-		disconnecting:  map[string]bool{},
-		errors:         map[string]string{},
-		missingTicks:   map[string]int{},
-		hostRoutes:     map[string][]netip.Prefix{},
-		latencies:      map[string]int{},
-		trafficPrev:    map[string]trafficPrev{},
-		trafficSpeed:   map[string][2]float64{},
-		trafficHistory: map[string][][2]float64{},
-		fetchingSubs:   map[string]bool{},
+		paths:           paths,
+		store:           st,
+		engine:          engine.NewManager(paths),
+		cmds:            make(chan func(), 64),
+		stopCh:          make(chan struct{}),
+		doneCh:          make(chan struct{}),
+		running:         map[string]*Running{},
+		connecting:      map[string]bool{},
+		disconnecting:   map[string]bool{},
+		errors:          map[string]string{},
+		missingTicks:    map[string]int{},
+		hostRoutes:      map[string][]netip.Prefix{},
+		latencies:       map[string]int{},
+		trafficPrev:     map[string]trafficPrev{},
+		trafficSpeed:    map[string][2]float64{},
+		trafficHistory:  map[string][][2]float64{},
+		fetchingSubs:    map[string]bool{},
+		connectedWant:   map[string]bool{},
+		restoreAttempts: map[string]int{},
 	}
 	s.initialize()
 	return s
@@ -235,7 +244,44 @@ func (s *Supervisor) initialize() {
 	s.state.Language = s.settings.Language
 	s.state.Theme = s.settings.Theme
 	s.state.Accent = s.settings.Accent
+	s.loadConnectedState()
 	s.refreshView()
+}
+
+type connectedState struct {
+	IDs []string `json:"ids"`
+}
+
+// loadConnectedState читает список профилей, подключённых до перезагрузки.
+func (s *Supervisor) loadConnectedState() {
+	data, err := os.ReadFile(s.paths.StateFile("connected.json"))
+	if err != nil {
+		return
+	}
+	var st connectedState
+	if err := json.Unmarshal(data, &st); err != nil {
+		return
+	}
+	for _, id := range st.IDs {
+		if id == "" {
+			continue
+		}
+		if _, ok := s.findProfile(id); !ok {
+			continue
+		}
+		s.connectedWant[id] = true
+		s.restoreQueue = append(s.restoreQueue, id)
+	}
+}
+
+// persistConnected сохраняет список профилей, которые должны быть подключены.
+func (s *Supervisor) persistConnected() {
+	st := connectedState{IDs: sortedKeysSet(s.connectedWant)}
+	data, err := json.MarshalIndent(st, "", "  ")
+	if err != nil {
+		return
+	}
+	_ = store.WriteFileAtomic(s.paths.StateFile("connected.json"), data)
 }
 
 // StartBackground выполняет медленную инициализацию и запускает цикл событий.
@@ -268,7 +314,54 @@ func (s *Supervisor) StartBackground() {
 	s.refreshView()
 	s.refreshStaleSubscriptions()
 	s.checkAppUpdate(true)
+	if len(s.restoreQueue) > 0 {
+		s.restoreAt = time.Now().Add(2 * time.Second)
+	}
 	go s.loop()
+}
+
+// tryRestore подключает сохранённые профили после запуска/перезагрузки ПК.
+// Вызывается в цикле супервизора; ошибки не показываются тостами.
+func (s *Supervisor) tryRestore() {
+	if len(s.restoreQueue) == 0 {
+		return
+	}
+	if !platform.IsSupported() {
+		s.restoreQueue = nil
+		return
+	}
+	if s.snapshotLoaded && !s.lastSnapshot.Admin {
+		s.log("warn", "автоподключение пропущено: нужны права администратора")
+		s.restoreQueue = nil
+		return
+	}
+	id := s.restoreQueue[0]
+	if !s.connectedWant[id] {
+		s.restoreQueue = s.restoreQueue[1:]
+		return
+	}
+	if _, ok := s.running[id]; ok {
+		s.restoreQueue = s.restoreQueue[1:]
+		return
+	}
+	p, ok := s.findProfile(id)
+	if !ok {
+		delete(s.connectedWant, id)
+		s.persistConnected()
+		s.restoreQueue = s.restoreQueue[1:]
+		return
+	}
+	if err := s.connectProfileMode(id, true); err != nil {
+		s.restoreAttempts[id]++
+		if s.restoreAttempts[id] < 6 {
+			s.restoreAt = time.Now().Add(4 * time.Second)
+			return
+		}
+		s.log("warn", fmt.Sprintf("автоподключение «%s» не удалось: %v", p.Meta.Name, err))
+	}
+	delete(s.restoreAttempts, id)
+	s.restoreQueue = s.restoreQueue[1:]
+	s.restoreAt = time.Now().Add(500 * time.Millisecond)
 }
 
 func ptrKillState(active bool, st *platform.KillSwitchState) *platform.KillSwitchState {
@@ -279,10 +372,7 @@ func ptrKillState(active bool, st *platform.KillSwitchState) *platform.KillSwitc
 }
 
 func (s *Supervisor) xrayStatus() string {
-	if s.engine.XrayExe != "" {
-		return "найден"
-	}
-	return "не найден"
+	return "встроен"
 }
 
 // Shutdown останавливает все туннели и восстанавливает сеть.
@@ -369,6 +459,9 @@ func (s *Supervisor) loop() {
 			if time.Since(s.lastSubCheck) >= 10*time.Minute {
 				s.lastSubCheck = time.Now()
 				s.refreshStaleSubscriptions()
+			}
+			if len(s.restoreQueue) > 0 && time.Now().After(s.restoreAt) {
+				s.tryRestore()
 			}
 			if time.Since(s.lastLatencyProbe) >= 45*time.Second {
 				s.lastLatencyProbe = time.Now()

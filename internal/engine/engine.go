@@ -1,15 +1,15 @@
 // Package engine управляет туннелями: встроенный Go-движок AmneziaWG/WireGuard
-// (amneziawg-go) как служба Windows и внешний процесс Xray-core.
+// (amneziawg-go) как служба Windows и встроенный Xray-core как Go-модуль.
 package engine
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"krilvox/internal/model"
 	"krilvox/internal/store"
+	"krilvox/internal/xraycore"
 )
 
 const (
@@ -24,14 +24,16 @@ type Handle struct {
 	Pid         int
 	proc        any
 	job         any
+	xray        any
 }
 
 type Manager struct {
-	Paths   store.AppPaths
-	XrayExe string
+	Paths store.AppPaths
+	// XrayDir — необязательный каталог с geoip.dat/geosite.dat (ассеты Xray).
 	XrayDir string
 
-	svcHostVer string
+	svcHostVer   string
+	wintunHandle any
 }
 
 func NewManager(paths store.AppPaths) *Manager {
@@ -43,15 +45,9 @@ func NewManager(paths store.AppPaths) *Manager {
 func (m *Manager) Refresh() { m.discover() }
 
 func (m *Manager) discover() {
-	m.XrayExe = ""
 	m.XrayDir = ""
 	for _, dir := range m.Paths.EngineSearchDirs("xray") {
-		exe := filepath.Join(dir, "xray.exe")
-		if fileExists(exe) {
-			dir = stageRemoteEngine(m.Paths, "xray", dir,
-				[]string{"xray.exe", "wintun.dll"},
-				[]string{"geoip.dat", "geosite.dat", "VERSION", "LICENSE", "LICENSE-Wintun"})
-			m.XrayExe = filepath.Join(dir, "xray.exe")
+		if fileExists(filepath.Join(dir, "geoip.dat")) || fileExists(filepath.Join(dir, "geosite.dat")) {
 			m.XrayDir = dir
 			return
 		}
@@ -157,34 +153,7 @@ func (m *Manager) EnsureWintunFiles() string {
 	return ""
 }
 
-// EnsureXrayWintun кладёт wintun.dll рядом с xray.exe (Xray загружает его из своего каталога).
-func (m *Manager) EnsureXrayWintun() error {
-	if m.XrayDir == "" {
-		return fmt.Errorf("xray.exe не найден: положите движок Xray в engines\\xray")
-	}
-	dst := filepath.Join(m.XrayDir, "wintun.dll")
-	if fileExists(dst) {
-		return nil
-	}
-	src := m.EnsureWintunFiles()
-	if src == "" {
-		return fmt.Errorf("wintun.dll не найден: положите его в engines\\xray (или в engines\\awg)")
-	}
-	return copyIfChanged(src, dst)
-}
-
-func (m *Manager) xrayVersion() string {
-	if m.XrayDir == "" {
-		return ""
-	}
-	data, err := os.ReadFile(filepath.Join(m.XrayDir, "VERSION"))
-	if err != nil {
-		return ""
-	}
-	return strings.TrimSpace(string(data))
-}
-
-// EngineViews — состояние движков для окна «Движки и обновления».
+// EngineViews — состояние движков для вкладки «О программе».
 func (m *Manager) EngineViews() []model.EngineView {
 	views := []model.EngineView{
 		{
@@ -197,15 +166,11 @@ func (m *Manager) EngineViews() []model.EngineView {
 			Ready: true, Version: BundledAWGVersion, Path: "встроен в Krilvox", Managed: false,
 			Note: "Конфигурации WireGuard запускаются тем же встроенным движком (совместимый протокол).",
 		},
+		{
+			Component: "xray", Title: "Xray", Ready: true, Version: xraycore.Version(),
+			Path: "встроен в Krilvox", Managed: false,
+			Note: "Xray-core встроен в Krilvox как Go-модуль: внешний xray.exe не нужен, TUN (Wintun) и локальный SOCKS5 на 127.0.0.1.",
+		},
 	}
-	xv := model.EngineView{Component: "xray", Title: "Xray", Version: m.xrayVersion()}
-	if m.XrayExe != "" {
-		xv.Ready = true
-		xv.Path = m.XrayExe
-		xv.Note = "Xray-core с нативным TUN (Wintun): системный трафик идёт в TUN, плюс локальный SOCKS5 на 127.0.0.1."
-	} else {
-		xv.Note = "Не найден. Нужны xray.exe + wintun.dll в engines\\xray (подписки работают только с ним)."
-	}
-	views = append(views, xv)
 	return views
 }

@@ -20,8 +20,10 @@ type latencyTarget struct {
 	id   string
 	host string
 	port int
-	// icmp — для WireGuard/AmneziaWG: порт UDP, поэтому пробуем ICMP (с TCP-фолбэком).
+	// icmp — для WireGuard/AmneziaWG: порт UDP, поэтому пробуем ICMP/хендшейк (с TCP-фолбэком).
 	icmp bool
+	// profile — исходный профиль для WG/AWG (нужен для пробного рукопожатия).
+	profile *profiles.Loaded
 }
 
 func latencyTargetFor(p *profiles.Loaded) (latencyTarget, bool) {
@@ -38,7 +40,7 @@ func latencyTargetFor(p *profiles.Loaded) (latencyTarget, bool) {
 	if host == "" || port <= 0 {
 		return latencyTarget{}, false
 	}
-	return latencyTarget{id: p.Meta.ID, host: host, port: port, icmp: useICMP}, true
+	return latencyTarget{id: p.Meta.ID, host: host, port: port, icmp: useICMP, profile: p}, true
 }
 
 func (t latencyTarget) measure() int {
@@ -48,6 +50,11 @@ func (t latencyTarget) measure() int {
 		}
 		if ms := probeSystemPing(t.host); ms > 0 {
 			return ms
+		}
+		if t.profile != nil {
+			if ms := probeWGHandshake(t.profile); ms > 0 {
+				return ms
+			}
 		}
 	}
 	return probeTCP(t.host, t.port)

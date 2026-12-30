@@ -223,6 +223,7 @@ const (
 	OpSetMetric
 	OpSetDNS
 	OpResetDNS
+	OpAddAddress
 )
 
 type NetOp struct {
@@ -252,6 +253,11 @@ func SetDNSOp(ifIndex uint32, v4, v6 []string) NetOp {
 	return NetOp{Kind: OpSetDNS, IfIndex: ifIndex, V4: v4, V6: v6}
 }
 func ResetDNSOp(ifIndex uint32) NetOp { return NetOp{Kind: OpResetDNS, IfIndex: ifIndex} }
+
+// AddAddressOp назначает IP-адрес (CIDR) сетевому интерфейсу.
+func AddAddressOp(ifIndex uint32, prefix string) NetOp {
+	return NetOp{Kind: OpAddAddress, IfIndex: ifIndex, Prefix: prefix}
+}
 
 // ComplementPrefixes возвращает дополнение объединения excluded до всего пространства семейства.
 func ComplementPrefixes(v6 bool, excluded []netip.Prefix) []netip.Prefix {

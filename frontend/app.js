@@ -1514,9 +1514,6 @@ function renderAbout() {
       <span class="badge ${e.ready ? "primary" : ""}">${esc(e.ready ? t("engines.ready") : t("engines.notFound"))}</span>
       <div class="about-eng-extra">${e.path ? `<span class="hint mono">${esc(e.path)}</span>` : ""}${e.note ? `<span class="hint">${esc(locBackend(e.note))}</span>` : ""}</div>
     </div>`).join("");
-  const xrayBtns = engines.some((e) => e.component === "xray")
-    ? `<button class="btn small" data-action="engine-update" data-value="xray">${esc(t("engines.updateManifest"))}</button><button class="btn small" data-action="engine-install-file" data-value="xray">${esc(t("engines.installZip"))}</button>`
-    : "";
   el.innerHTML = `<div class="card about-hero">
       <div class="about-badge"><img src="shield.png" alt="" /></div>
       <div class="about-main">
@@ -1534,7 +1531,6 @@ function renderAbout() {
     <div class="group"><div class="group-title">${esc(t("about.engines"))}</div><div class="about-engines">${lines || `<div class="hint">—</div>`}</div>
       <div class="sub-actions" style="margin-top:10px">
         <button class="btn small" data-action="engines-check" ${state.updateBusy ? "disabled" : ""}>${esc(t("engines.check"))}</button>
-        ${xrayBtns}
       </div>
       ${state.updateStatus ? `<div class="hint" style="margin-top:6px">${esc(locBackend(state.updateStatus))}</div>` : ""}
       <div class="hint" style="margin-top:4px">${esc(t("engines.manifestHint"))}</div>
@@ -1571,14 +1567,30 @@ function applyState(st) {
   }
 }
 
+function scheduleToastHide(el) {
+  clearTimeout(el._hideTimer);
+  el._hideTimer = setTimeout(() => {
+    el.style.opacity = "0";
+    el.style.transition = "opacity .3s";
+    el._removeTimer = setTimeout(() => el.remove(), 350);
+  }, 4200);
+}
+
 function showToast(toast) {
   const root = $("#toast-root");
+  const text = locBackend(toast.text);
+  const existing = root.querySelector(".toast");
+  if (existing && existing.textContent === text) {
+    scheduleToastHide(existing);
+    return;
+  }
+  // Показываем только одно уведомление: новое заменяет предыдущее.
+  root.replaceChildren();
   const el = document.createElement("div");
   el.className = "toast " + (toast.kind || "info");
-  el.textContent = locBackend(toast.text);
+  el.textContent = text;
   root.appendChild(el);
-  while (root.children.length > 4) root.removeChild(root.firstChild);
-  setTimeout(() => { el.style.opacity = "0"; el.style.transition = "opacity .3s"; setTimeout(() => el.remove(), 350); }, 4200);
+  scheduleToastHide(el);
 }
 
 /* ---------- Действия ---------- */

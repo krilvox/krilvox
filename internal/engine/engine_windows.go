@@ -9,12 +9,9 @@ import (
 	"hash"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"time"
-	"unsafe"
 
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/svc"
@@ -22,6 +19,7 @@ import (
 
 	"krilvox/internal/model"
 	"krilvox/internal/platform"
+	"krilvox/internal/xraycore"
 )
 
 func tailSuffix(logPath string) string {
@@ -263,83 +261,41 @@ func stopService(name string, wait time.Duration) error {
 	return fmt.Errorf("служба %s не удалена (marked for delete)", name)
 }
 
-func (m *Manager) startXray(configPath string) (*Handle, error) {
-	if m.XrayExe == "" {
-		return nil, fmt.Errorf("xray.exe не найден: положите движок Xray в engines\\xray")
-	}
-	if err := m.EnsureXrayWintun(); err != nil {
-		return nil, err
-	}
-	cmd := exec.Command(m.XrayExe, "run", "-c", configPath)
-	cmd.Dir = m.XrayDir
-	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
-	if err := cmd.Start(); err != nil {
-		return nil, fmt.Errorf("не запускается xray.exe: %w", err)
-	}
-	h := &Handle{Kind: model.EngineXray, Pid: cmd.Process.Pid, proc: cmd}
-	// Job Object с KILL_ON_JOB_CLOSE: при любом завершении Krilvox (включая
-	// аварийное) xray будет остановлен, а его TUN-интерфейс освобождён.
-	if job, jerr := newKillOnCloseJob(); jerr == nil {
-		if assignToJob(job, h.Pid) == nil {
-			h.job = job
-		} else {
-			_ = windows.CloseHandle(job)
-		}
-	}
-	go func() { _ = cmd.Wait() }()
-	return h, nil
-}
-
-func newKillOnCloseJob() (windows.Handle, error) {
-	job, err := windows.CreateJobObject(nil, nil)
-	if err != nil {
-		return 0, err
-	}
-	info := windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION{}
-	info.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
-	_, err = windows.SetInformationJobObject(job, windows.JobObjectExtendedLimitInformation,
-		uintptr(unsafe.Pointer(&info)), uint32(unsafe.Sizeof(info)))
-	if err != nil {
-		_ = windows.CloseHandle(job)
-		return 0, err
-	}
-	return job, nil
-}
-
-func assignToJob(job windows.Handle, pid int) error {
-	h, err := windows.OpenProcess(windows.PROCESS_SET_QUOTA|windows.PROCESS_TERMINATE, false, uint32(pid))
-	if err != nil {
-		return err
-	}
-	defer windows.CloseHandle(h)
-	return windows.AssignProcessToJobObject(job, h)
-}
-
-func processAlive(pid int) bool {
-	const processQueryLimited = 0x1000
-	h, err := windows.OpenProcess(processQueryLimited, false, uint32(pid))
-	if err != nil {
-		return false
-	}
-	defer windows.CloseHandle(h)
-	var code uint32
-	if err := windows.GetExitCodeProcess(h, &code); err != nil {
-		return false
-	}
-	const stillActive = 259
-	return code == stillActive
-}
-
-func killPid(pid int) error {
-	const processTerminate = 0x0001
-	h, err := windows.OpenProcess(processTerminate, false, uint32(pid))
-	if err != nil {
+// preloadWintun загружает wintun.dll из каталога движков в процесс Krilvox:
+// встроенный Xray-core создаёт TUN через Wintun и ищет DLL по имени.
+func (m *Manager) preloadWintun() error {
+	if _, ok := m.wintunHandle.(*windows.DLL); ok {
 		return nil
 	}
-	defer windows.CloseHandle(h)
-	_ = windows.TerminateProcess(h, 1)
-	time.Sleep(150 * time.Millisecond)
+	wintun := m.EnsureWintunFiles()
+	if wintun == "" {
+		return fmt.Errorf("wintun.dll не найден: положите его в engines\\awg")
+	}
+	dll, err := windows.LoadDLL(wintun)
+	if err != nil {
+		return fmt.Errorf("не загружается wintun.dll: %w", err)
+	}
+	m.wintunHandle = dll
+	_ = windows.SetDllDirectory(filepath.Dir(wintun))
 	return nil
+}
+
+func (m *Manager) startXray(configPath string) (*Handle, error) {
+	if err := m.preloadWintun(); err != nil {
+		return nil, err
+	}
+	data, err := os.ReadFile(configPath)
+	if err != nil {
+		return nil, fmt.Errorf("не читается конфиг Xray: %w", err)
+	}
+	if m.XrayDir != "" {
+		_ = os.Setenv("xray.location.asset", m.XrayDir)
+	}
+	inst, err := xraycore.Start(data)
+	if err != nil {
+		return nil, fmt.Errorf("запуск встроенного Xray: %w", err)
+	}
+	return &Handle{Kind: model.EngineXray, xray: inst}, nil
 }
 
 func (m *Manager) StopTunnel(h *Handle) error {
@@ -347,12 +303,10 @@ func (m *Manager) StopTunnel(h *Handle) error {
 		return nil
 	}
 	if h.Kind == model.EngineXray {
-		err := killPid(h.Pid)
-		if job, ok := h.job.(windows.Handle); ok && job != 0 {
-			_ = windows.CloseHandle(job)
-			h.job = nil
+		if inst, ok := h.xray.(*xraycore.Instance); ok {
+			return inst.Close()
 		}
-		return err
+		return nil
 	}
 	return stopService(h.ServiceName, 10*time.Second)
 }
@@ -373,8 +327,10 @@ func (m *Manager) CleanupOrphans() {
 		}
 		conn.Disconnect()
 	}
-	if m.XrayDir != "" {
-		platform.KillOrphanXray(m.XrayDir)
+	for _, dir := range m.Paths.EngineSearchDirs("xray") {
+		if fileExists(filepath.Join(dir, "xray.exe")) {
+			platform.KillOrphanXray(dir)
+		}
 	}
 	// Дать Windows снять Wintun-устройства остановленных служб и процессов.
 	time.Sleep(250 * time.Millisecond)
@@ -386,7 +342,7 @@ func (m *Manager) Alive(h *Handle) bool {
 		return false
 	}
 	if h.Kind == model.EngineXray {
-		return processAlive(h.Pid)
+		return h.xray != nil
 	}
 	conn, err := mgr.Connect()
 	if err != nil {

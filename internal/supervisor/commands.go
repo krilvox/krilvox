@@ -195,6 +195,10 @@ func (s *Supervisor) deleteProfile(id string) {
 	delete(s.connecting, id)
 	delete(s.disconnecting, id)
 	delete(s.errors, id)
+	if s.connectedWant[id] {
+		delete(s.connectedWant, id)
+		s.persistConnected()
+	}
 	delete(s.trafficPrev, id)
 	delete(s.trafficSpeed, id)
 	delete(s.trafficHistory, id)

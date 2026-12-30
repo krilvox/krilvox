@@ -19,19 +19,27 @@ import (
 )
 
 func (s *Supervisor) connectProfile(id string) {
+	_ = s.connectProfileMode(id, false)
+}
+
+// connectProfileMode подключает профиль. auto=true используется при
+// восстановлении после перезагрузки: без тостов и без лишних сообщений.
+func (s *Supervisor) connectProfileMode(id string, auto bool) error {
 	if _, ok := s.running[id]; ok {
-		return
+		return nil
 	}
 	if s.connecting[id] {
-		return
+		return nil
 	}
 	p, ok := s.findProfile(id)
 	if !ok {
-		return
+		return fmt.Errorf("профиль не найден")
 	}
 	if !platform.IsSupported() {
-		s.toast("error", "Подключение доступно только в Windows")
-		return
+		if !auto {
+			s.toast("error", "Подключение доступно только в Windows")
+		}
+		return fmt.Errorf("подключение доступно только в Windows")
 	}
 	s.connecting[id] = true
 	delete(s.errors, id)
@@ -45,17 +53,25 @@ func (s *Supervisor) connectProfile(id string) {
 		delete(s.hostRoutes, id)
 		s.log("error", fmt.Sprintf("«%s»: %v", p.Meta.Name, err))
 		s.errors[id] = err.Error()
-		s.toast("error", err.Error())
+		if !auto {
+			s.toast("error", err.Error())
+		}
 		s.refreshView()
-		return
+		return err
 	}
+	s.connectedWant[id] = true
+	s.persistConnected()
+	delete(s.restoreAttempts, id)
 	s.log("info", fmt.Sprintf("«%s» подключён", p.Meta.Name))
-	s.toast("success", fmt.Sprintf("«%s» подключён", p.Meta.Name))
+	if !auto {
+		s.toast("success", fmt.Sprintf("«%s» подключён", p.Meta.Name))
+	}
 	if (s.lastSnapshot.Admin || s.state.Wsl.Present) && len(s.state.Wsl.Distros) == 0 && len(s.connecting) == 0 {
 		s.state.Wsl = platform.ProbeWSL()
 	}
 	s.updateWslHostIP()
 	s.refreshView()
+	return nil
 }
 
 func (s *Supervisor) connectInner(p *profiles.Loaded) error {
@@ -114,9 +130,6 @@ func (s *Supervisor) connectInner(p *profiles.Loaded) error {
 			StartedAt: time.Now(),
 		}
 	case p.Xray != nil:
-		if s.engine.XrayExe == "" {
-			return fmt.Errorf("xray.exe не найден: положите движок Xray в engines\\xray")
-		}
 		slot, err := s.allocateXraySlot()
 		if err != nil {
 			return err
@@ -241,6 +254,7 @@ func (s *Supervisor) rollbackRun(id string) {
 
 func (s *Supervisor) waitForInterface(r *Running, timeout time.Duration) (uint32, error) {
 	start := time.Now()
+	xrayConfigured := false
 	for {
 		if !s.engine.Alive(r.Handle) {
 			return 0, fmt.Errorf("движок %s остановился, не создав интерфейс %s", r.Engine.Label(), r.Alias)
@@ -250,6 +264,21 @@ func (s *Supervisor) waitForInterface(r *Running, timeout time.Duration) (uint32
 			// Ждём не только адаптер, но и назначенные ему адреса: служба
 			// AmneziaWG настраивает интерфейс уже после его появления.
 			if idx, ok := snap.IfIndexByAlias(r.Alias); ok {
+				if r.Engine == model.EngineXray && !xrayConfigured && len(r.ExpectedIPs) > 0 {
+					// Встроенный Xray создаёт Wintun-адаптер без адресов:
+					// назначаем синтетический шлюз 198.18.x.1 сами.
+					var ops []platform.NetOp
+					for _, pref := range r.ExpectedIPs {
+						ops = append(ops, platform.AddAddressOp(idx, pref.String()))
+					}
+					if err := platform.RunNetOps(ops); err != nil {
+						s.log("warn", "Xray: назначение адреса интерфейса: "+err.Error())
+					} else {
+						xrayConfigured = true
+						time.Sleep(150 * time.Millisecond)
+						continue
+					}
+				}
 				if len(r.ExpectedIPs) == 0 {
 					return idx, nil
 				}
@@ -707,6 +736,10 @@ func (s *Supervisor) disconnectProfile(id string) {
 		_ = s.replanAndApply(true)
 	}
 	delete(s.disconnecting, id)
+	if s.connectedWant[id] {
+		delete(s.connectedWant, id)
+		s.persistConnected()
+	}
 	if p, ok := s.findProfile(id); ok {
 		s.log("info", fmt.Sprintf("«%s» отключён", p.Meta.Name))
 	}
@@ -747,6 +780,10 @@ func (s *Supervisor) healthTick() {
 		delete(s.missingTicks, id)
 		_ = s.engine.StopTunnel(r.Handle)
 		delete(s.running, id)
+		if s.connectedWant[id] {
+			delete(s.connectedWant, id)
+			s.persistConnected()
+		}
 		name := id
 		if p, ok := s.findProfile(id); ok {
 			name = p.Meta.Name

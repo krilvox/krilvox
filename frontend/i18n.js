@@ -291,7 +291,7 @@ export const I18N = {
     "backend.platformWindowsOnly": "Сетевые функции доступны только в Windows 10/11. Здесь работает только просмотр и редактирование профилей.",
     "backend.engineAwgNote": "Встроенный Go-движок AmneziaWG 3.1 (amneziawg-go): внешние tunnel.dll и службы не нужны.",
     "backend.engineWgNote": "Конфигурации WireGuard запускаются тем же встроенным движком (совместимый протокол).",
-    "backend.engineXrayReady": "Xray-core с нативным TUN (Wintun): системный трафик идёт в TUN, плюс локальный SOCKS5 на 127.0.0.1.",
+    "backend.engineXrayReady": "Xray-core встроен в Krilvox как Go-модуль: внешний xray.exe не нужен, TUN (Wintun) и локальный SOCKS5 на 127.0.0.1.",
     "backend.engineXrayMissing": "Не найден. Нужны xray.exe + wintun.dll в engines\\xray (подписки работают только с ним).",
   },
 
@@ -581,7 +581,7 @@ export const I18N = {
     "backend.platformWindowsOnly": "Network features are available on Windows 10/11 only. Here you can only view and edit profiles.",
     "backend.engineAwgNote": "Built-in Go AmneziaWG 3.1 engine (amneziawg-go): no external tunnel.dll or services needed.",
     "backend.engineWgNote": "WireGuard configurations run on the same built-in engine (compatible protocol).",
-    "backend.engineXrayReady": "Xray-core with native TUN (Wintun): system traffic goes to TUN, plus a local SOCKS5 on 127.0.0.1.",
+    "backend.engineXrayReady": "Xray-core is built into Krilvox as a Go module: no external xray.exe needed, with Wintun TUN and a local SOCKS5 on 127.0.0.1.",
     "backend.engineXrayMissing": "Not found. xray.exe + wintun.dll are required in engines\\xray (subscriptions need it).",
   },
 };
@@ -591,6 +591,6 @@ export const BACKEND_MAP = {
   "Сетевые функции доступны только в Windows 10/11. Здесь работает только просмотр и редактирование профилей.": "backend.platformWindowsOnly",
   "Встроенный Go-движок AmneziaWG 3.1 (amneziawg-go): внешние tunnel.dll и службы не нужны.": "backend.engineAwgNote",
   "Конфигурации WireGuard запускаются тем же встроенным движком (совместимый протокол).": "backend.engineWgNote",
-  "Xray-core с нативным TUN (Wintun): системный трафик идёт в TUN, плюс локальный SOCKS5 на 127.0.0.1.": "backend.engineXrayReady",
+  "Xray-core встроен в Krilvox как Go-модуль: внешний xray.exe не нужен, TUN (Wintun) и локальный SOCKS5 на 127.0.0.1.": "backend.engineXrayReady",
   "Не найден. Нужны xray.exe + wintun.dll в engines\\xray (подписки работают только с ним).": "backend.engineXrayMissing",
 };

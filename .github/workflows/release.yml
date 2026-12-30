@@ -8,9 +8,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Release version without the v prefix (for example 0.4.1)'
+        description: 'Release version without the v prefix (for example 0.4.2)'
         required: true
-        default: '0.4.1'
+        default: '0.4.2'
 
 permissions:
   contents: read
@@ -40,7 +40,7 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
-      - name: Скачать Xray и wintun
+      - name: Скачать wintun и geo-ассеты Xray
         shell: pwsh
         run: |
           $ver = "${{ env.XRAY_VERSION }}"
@@ -48,16 +48,12 @@ jobs:
           Expand-Archive xray.zip -DestinationPath xray-tmp -Force
           $dst = "dist/Krilvox-win64"
           New-Item -ItemType Directory -Force "$dst/engines/xray", "$dst/engines/awg" | Out-Null
-          Copy-Item xray-tmp/xray.exe, xray-tmp/wintun.dll, xray-tmp/geoip.dat, xray-tmp/geosite.dat, xray-tmp/LICENSE, xray-tmp/LICENSE-Wintun "$dst/engines/xray/"
-          Set-Content -NoNewline "$dst/engines/xray/VERSION" $ver
+          # Xray-core встроен в Krilvox.exe как Go-модуль: внешний xray.exe не нужен.
+          Copy-Item xray-tmp/wintun.dll, xray-tmp/geoip.dat, xray-tmp/geosite.dat "$dst/engines/xray/"
           Copy-Item xray-tmp/wintun.dll "$dst/engines/awg/wintun.dll"
-          Set-Content -NoNewline "$dst/engines/awg/VERSION" "${{ env.AWG_VERSION }}"
-          # Движки для встраивания в Krilvox.exe (один файл, без zip)
           New-Item -ItemType Directory -Force internal/embedded/files/xray, internal/embedded/files/awg | Out-Null
-          Copy-Item xray-tmp/xray.exe, xray-tmp/wintun.dll, xray-tmp/geoip.dat, xray-tmp/geosite.dat, xray-tmp/LICENSE, xray-tmp/LICENSE-Wintun internal/embedded/files/xray/
-          Set-Content -NoNewline internal/embedded/files/xray/VERSION $ver
+          Copy-Item xray-tmp/geoip.dat, xray-tmp/geosite.dat internal/embedded/files/xray/
           Copy-Item xray-tmp/wintun.dll internal/embedded/files/awg/wintun.dll
-          Set-Content -NoNewline internal/embedded/files/awg/VERSION "${{ env.AWG_VERSION }}"
       - name: Собрать Krilvox.exe
         shell: pwsh
         run: |
@@ -69,7 +65,7 @@ jobs:
         shell: pwsh
         run: |
           $version = "${{ github.ref_type == 'tag' && github.ref_name || inputs.version }}".TrimStart("v")
-          if ([string]::IsNullOrEmpty($version)) { $version = "0.4.1" }
+          if ([string]::IsNullOrEmpty($version)) { $version = "0.4.2" }
           $makensis = "C:\Program Files (x86)\NSIS\makensis.exe"
           if (-not (Test-Path $makensis)) {
             choco install nsis -y --no-progress
@@ -98,18 +94,6 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
-      - name: Скачать Xray
-        run: |
-          set -euo pipefail
-          dst=dist/Krilvox-linux-amd64/engines/xray
-          mkdir -p "$dst"
-          curl -fsSL -o xray.zip "https://github.com/XTLS/Xray-core/releases/download/v${XRAY_VERSION}/Xray-linux-64.zip"
-          unzip -q xray.zip -d xray-tmp
-          cp xray-tmp/xray xray-tmp/geoip.dat xray-tmp/geosite.dat xray-tmp/LICENSE "$dst/"
-          printf '%s' "$XRAY_VERSION" > "$dst/VERSION"
-          mkdir -p internal/embedded/files/xray
-          cp xray-tmp/xray xray-tmp/geoip.dat xray-tmp/geosite.dat xray-tmp/LICENSE internal/embedded/files/xray/
-          printf '%s' "$XRAY_VERSION" > internal/embedded/files/xray/VERSION
       - name: Собрать
         env:
           CGO_ENABLED: '1'
@@ -119,7 +103,7 @@ jobs:
           set -euo pipefail
           VERSION="${{ github.ref_type == 'tag' && github.ref_name || inputs.version }}"
           VERSION="${VERSION#v}"
-          if [ -z "$VERSION" ]; then VERSION="0.4.1"; fi
+          if [ -z "$VERSION" ]; then VERSION="0.4.2"; fi
           cp dist/Krilvox-linux-amd64/Krilvox "dist/Krilvox-${VERSION}-linux-amd64"
           chmod +x "dist/Krilvox-${VERSION}-linux-amd64"
       - uses: actions/upload-artifact@v4
@@ -142,7 +126,7 @@ jobs:
           set -euo pipefail
           VERSION="${{ github.ref_type == 'tag' && github.ref_name || inputs.version }}"
           VERSION="${VERSION#v}"
-          if [ -z "$VERSION" ]; then VERSION="0.4.1"; fi
+          if [ -z "$VERSION" ]; then VERSION="0.4.2"; fi
 
           mkdir -p build/icon.iconset
           mk() { sips -z "$1" "$1" assets/krilvox.png --out "build/icon.iconset/$2" >/dev/null; }
@@ -158,28 +142,15 @@ jobs:
           mk 512 icon_512x512@2x.png
           iconutil -c icns build/icon.iconset -o build/icon.icns
 
-          for pair in "arm64:Xray-macos-arm64-v8a.zip" "amd64:Xray-macos-64.zip"; do
-            ARCH="${pair%%:*}"
-            XRAY_ASSET="${pair#*:}"
+          for ARCH in arm64 amd64; do
             OUT="build/$ARCH"
-            dst="$OUT/engines-xray"
-            mkdir -p "$dst"
-            curl -fsSL -o "$OUT/xray.zip" "https://github.com/XTLS/Xray-core/releases/download/v${XRAY_VERSION}/${XRAY_ASSET}"
-            unzip -q "$OUT/xray.zip" -d "$OUT/xray-tmp"
-            cp "$OUT/xray-tmp/xray" "$OUT/xray-tmp/geoip.dat" "$OUT/xray-tmp/geosite.dat" "$OUT/xray-tmp/LICENSE" "$dst/"
-            printf '%s' "$XRAY_VERSION" > "$dst/VERSION"
 
-            # Xray встраивается прямо в бинарник (как AWG/WG), без внешних файлов
-            mkdir -p internal/embedded/files/xray
-            cp "$OUT/xray-tmp/xray" "$OUT/xray-tmp/geoip.dat" "$OUT/xray-tmp/geosite.dat" "$OUT/xray-tmp/LICENSE" internal/embedded/files/xray/
-            printf '%s' "$XRAY_VERSION" > internal/embedded/files/xray/VERSION
-
+            # Xray-core встроен в бинарник как Go-модуль, внешний xray не нужен
             CGO_ENABLED=1 GOARCH="$ARCH" go build -tags production -ldflags "-s -w" -o "$OUT/Krilvox" .
 
             APP="$OUT/Krilvox.app"
-            mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/engines/xray"
+            mkdir -p "$APP/Contents/MacOS"
             cp "$OUT/Krilvox" "$APP/Contents/MacOS/Krilvox"
-            cp "$dst"/* "$APP/Contents/Resources/engines/xray/"
             cp build/icon.icns "$APP/Contents/Resources/icon.icns"
             cp README.md packaging/manifest.example.json "$APP/Contents/Resources/"
             cat > "$APP/Contents/Info.plist" <<PLIST
@@ -230,7 +201,7 @@ jobs:
           set -euo pipefail
           VERSION="${{ github.ref_type == 'tag' && github.ref_name || inputs.version }}"
           VERSION="${VERSION#v}"
-          if [ -z "$VERSION" ]; then VERSION="0.4.1"; fi
+          if [ -z "$VERSION" ]; then VERSION="0.4.2"; fi
           TAG="v${VERSION}"
           cat > notes.md <<EOF
           ## Krilvox ${VERSION}
@@ -282,7 +253,7 @@ jobs:
           set -euo pipefail
           VERSION="${{ github.ref_type == 'tag' && github.ref_name || inputs.version }}"
           VERSION="${VERSION#v}"
-          if [ -z "$VERSION" ]; then VERSION="0.4.1"; fi
+          if [ -z "$VERSION" ]; then VERSION="0.4.2"; fi
           TAG="v${VERSION}"
           cd artifacts
           ls -la

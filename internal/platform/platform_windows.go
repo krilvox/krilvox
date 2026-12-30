@@ -209,6 +209,18 @@ func RunNetOps(ops []NetOp) error {
 		case OpResetDNS:
 			lines = append(lines, fmt.Sprintf(
 				"try { Set-DnsClientServerAddress -InterfaceIndex %d -ResetServerAddresses -ErrorAction Stop | Out-Null } catch { }", op.IfIndex))
+		case OpAddAddress:
+			pref, err := netip.ParsePrefix(op.Prefix)
+			if err != nil {
+				return fmt.Errorf("некорректный адрес интерфейса: %s", op.Prefix)
+			}
+			family := "IPv4"
+			if pref.Addr().Is6() {
+				family = "IPv6"
+			}
+			lines = append(lines, fmt.Sprintf(
+				"try { New-NetIPAddress -InterfaceIndex %d -IPAddress '%s' -PrefixLength %d -AddressFamily '%s' -ErrorAction Stop | Out-Null } catch { }",
+				op.IfIndex, psQuote(pref.Addr().String()), pref.Bits(), family))
 		}
 	}
 	_, err := runPS(strings.Join(lines, "\n"))
