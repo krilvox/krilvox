@@ -254,31 +254,15 @@ func (s *Supervisor) rollbackRun(id string) {
 
 func (s *Supervisor) waitForInterface(r *Running, timeout time.Duration) (uint32, error) {
 	start := time.Now()
-	xrayConfigured := false
 	for {
 		if !s.engine.Alive(r.Handle) {
 			return 0, fmt.Errorf("движок %s остановился, не создав интерфейс %s", r.Engine.Label(), r.Alias)
 		}
 		if snap, err := platform.Snapshot(); err == nil {
 			s.snapshotLoaded = true
-			// Ждём не только адаптер, но и назначенные ему адреса: служба
-			// AmneziaWG настраивает интерфейс уже после его появления.
+			// Ждём не только адаптер, но и назначенные ему адреса: движок
+			// настраивает интерфейс уже после его появления.
 			if idx, ok := snap.IfIndexByAlias(r.Alias); ok {
-				if r.Engine == model.EngineXray && !xrayConfigured && len(r.ExpectedIPs) > 0 {
-					// Встроенный Xray создаёт Wintun-адаптер без адресов:
-					// назначаем синтетический шлюз 198.18.x.1 сами.
-					var ops []platform.NetOp
-					for _, pref := range r.ExpectedIPs {
-						ops = append(ops, platform.AddAddressOp(idx, pref.String()))
-					}
-					if err := platform.RunNetOps(ops); err != nil {
-						s.log("warn", "Xray: назначение адреса интерфейса: "+err.Error())
-					} else {
-						xrayConfigured = true
-						time.Sleep(150 * time.Millisecond)
-						continue
-					}
-				}
 				if len(r.ExpectedIPs) == 0 {
 					return idx, nil
 				}

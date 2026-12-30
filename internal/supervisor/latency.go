@@ -24,6 +24,9 @@ type latencyTarget struct {
 	icmp bool
 	// profile — исходный профиль для WG/AWG (нужен для пробного рукопожатия).
 	profile *profiles.Loaded
+	// connected — профиль сейчас подключён: пробное рукопожатие тем же
+	// ключом увело бы сессию сервера на пробный сокет и оборвало туннель.
+	connected bool
 }
 
 func latencyTargetFor(p *profiles.Loaded) (latencyTarget, bool) {
@@ -51,7 +54,7 @@ func (t latencyTarget) measure() int {
 		if ms := probeSystemPing(t.host); ms > 0 {
 			return ms
 		}
-		if t.profile != nil {
+		if !t.connected && t.profile != nil {
 			if ms := probeWGHandshake(t.profile); ms > 0 {
 				return ms
 			}
@@ -86,6 +89,7 @@ func (s *Supervisor) probeLatencies() {
 	var targets []latencyTarget
 	for _, p := range s.profiles {
 		if t, ok := latencyTargetFor(p); ok {
+			_, t.connected = s.running[p.Meta.ID]
 			targets = append(targets, t)
 		}
 	}
@@ -105,7 +109,7 @@ func (s *Supervisor) probeLatencies() {
 				s.do(func() {
 					if ms > 0 {
 						s.latencies[t.id] = ms
-					} else {
+					} else if !t.connected {
 						delete(s.latencies, t.id)
 					}
 				})
@@ -130,12 +134,17 @@ func (s *Supervisor) Ping(id string) int {
 			res <- 0
 			return
 		}
+		_, t.connected = s.running[id]
+		cached := s.latencies[id]
 		go func() {
 			ms := t.measure()
+			if ms <= 0 && t.connected && cached > 0 {
+				ms = cached
+			}
 			s.do(func() {
 				if ms > 0 {
 					s.latencies[t.id] = ms
-				} else {
+				} else if !t.connected {
 					delete(s.latencies, t.id)
 				}
 				s.refreshView()
