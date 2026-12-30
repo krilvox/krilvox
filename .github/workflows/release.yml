@@ -8,9 +8,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Release version without the v prefix (for example 0.4.3)'
+        description: 'Release version without the v prefix (for example 0.4.4)'
         required: true
-        default: '0.4.3'
+        default: '0.4.4'
 
 permissions:
   contents: read
@@ -65,7 +65,7 @@ jobs:
         shell: pwsh
         run: |
           $version = "${{ github.ref_type == 'tag' && github.ref_name || inputs.version }}".TrimStart("v")
-          if ([string]::IsNullOrEmpty($version)) { $version = "0.4.3" }
+          if ([string]::IsNullOrEmpty($version)) { $version = "0.4.4" }
           $makensis = "C:\Program Files (x86)\NSIS\makensis.exe"
           if (-not (Test-Path $makensis)) {
             choco install nsis -y --no-progress
@@ -103,7 +103,7 @@ jobs:
           set -euo pipefail
           VERSION="${{ github.ref_type == 'tag' && github.ref_name || inputs.version }}"
           VERSION="${VERSION#v}"
-          if [ -z "$VERSION" ]; then VERSION="0.4.3"; fi
+          if [ -z "$VERSION" ]; then VERSION="0.4.4"; fi
           cp dist/Krilvox-linux-amd64/Krilvox "dist/Krilvox-${VERSION}-linux-amd64"
           chmod +x "dist/Krilvox-${VERSION}-linux-amd64"
       - uses: actions/upload-artifact@v4
@@ -126,7 +126,7 @@ jobs:
           set -euo pipefail
           VERSION="${{ github.ref_type == 'tag' && github.ref_name || inputs.version }}"
           VERSION="${VERSION#v}"
-          if [ -z "$VERSION" ]; then VERSION="0.4.3"; fi
+          if [ -z "$VERSION" ]; then VERSION="0.4.4"; fi
 
           mkdir -p build/icon.iconset
           mk() { sips -z "$1" "$1" assets/krilvox.png --out "build/icon.iconset/$2" >/dev/null; }
@@ -201,20 +201,15 @@ jobs:
           set -euo pipefail
           VERSION="${{ github.ref_type == 'tag' && github.ref_name || inputs.version }}"
           VERSION="${VERSION#v}"
-          if [ -z "$VERSION" ]; then VERSION="0.4.3"; fi
+          if [ -z "$VERSION" ]; then VERSION="0.4.4"; fi
           TAG="v${VERSION}"
           cat > notes.md <<EOF
           ## Krilvox ${VERSION}
 
           ### Changes
-          - Custom titlebar with window controls; all actions (language, theme, edit, import, delete) moved into Settings.
-          - Tunnel list: search, filters (All / Working / Connected / Not working / Favorites), sorting by ping, name and status, favorites.
-          - Latency probing for WireGuard and AmneziaWG via ICMP, plus an instant Ping button in the hero card.
-          - Speed chart tooltip on hover and built-in Speedtest (Cloudflare).
-          - About tab with app and engine information; Engines & updates window removed.
-          - In-app self-update: check for updates, confirmation dialog, download/install progress and automatic restart.
-          - Layout polish, click ripples, hover effects, map across the full hero card with a pulsing location dot in both themes.
-          - No WSL mentions in the UI.
+          - Fixed WireGuard/AmneziaWG connection problems: background handshake latency probes are cancelled before connecting and can no longer run concurrently with an active tunnel using the same key.
+          - Connections now verify a real WireGuard handshake before reporting Connected; if the server does not answer, the tunnel is stopped and a clear error is shown.
+          - Improved startup and auto-reconnect reliability by eliminating a race between latency probing and tunnel restoration.
 
           ### Downloads
           - **Windows (x64)** — installer \`Krilvox-${VERSION}-win64-setup.exe\`: Install to Program Files, shortcuts and uninstaller included; Xray, wintun and Xray-core are embedded in the binary.
@@ -253,7 +248,7 @@ jobs:
           set -euo pipefail
           VERSION="${{ github.ref_type == 'tag' && github.ref_name || inputs.version }}"
           VERSION="${VERSION#v}"
-          if [ -z "$VERSION" ]; then VERSION="0.4.3"; fi
+          if [ -z "$VERSION" ]; then VERSION="0.4.4"; fi
           TAG="v${VERSION}"
           cd artifacts
           ls -la

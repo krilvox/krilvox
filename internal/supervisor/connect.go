@@ -42,6 +42,9 @@ func (s *Supervisor) connectProfileMode(id string, auto bool) error {
 		return fmt.Errorf("подключение доступно только в Windows")
 	}
 	s.connecting[id] = true
+	// Проба-рукопожатие использует тот же ключ, что и туннель: если она ещё
+	// идёт в фоне, отменяем её и дожидаемся остановки до запуска движка.
+	s.cancelWGProbe(id, 2*time.Second)
 	delete(s.errors, id)
 	s.refreshView()
 	s.setBusy("Подключение: " + p.Meta.Name)
@@ -199,6 +202,13 @@ func (s *Supervisor) connectInner(p *profiles.Loaded) error {
 	if err := s.replanAndApplyWith(true, snap); err != nil {
 		s.rollbackRun(id)
 		return err
+	}
+	if p.WG != nil {
+		s.setBusy("Проверка рукопожатия: " + p.Meta.Name)
+		if err := s.verifyWGHandshake(p, tunnelName); err != nil {
+			s.rollbackRun(id)
+			return err
+		}
 	}
 	delete(s.missingTicks, id)
 	return nil

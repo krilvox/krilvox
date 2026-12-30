@@ -1,6 +1,7 @@
 package supervisor
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
@@ -22,11 +23,73 @@ import (
 	"krilvox/internal/wgcfg"
 )
 
+// wgProbeState управляет одной фоновой пробой рукопожатия профиля: позволяет
+// отменить пробу при начале подключения и дождаться её реального завершения,
+// чтобы проба и туннель никогда не использовали один ключ одновременно.
+type wgProbeState struct {
+	mu         sync.Mutex
+	cancel     chan struct{}
+	done       chan struct{}
+	started    bool
+	stopped    bool
+	cancelOnce sync.Once
+	doneOnce   sync.Once
+}
+
+func newWGProbeState() *wgProbeState {
+	return &wgProbeState{
+		cancel: make(chan struct{}),
+		done:   make(chan struct{}),
+	}
+}
+
+// beginHandshake разрешает пробное рукопожатие, если проба не отменена.
+func (s *wgProbeState) beginHandshake() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.stopped {
+		return false
+	}
+	s.started = true
+	return true
+}
+
+// cancelProbe отменяет пробу: новые рукопожатия не начнутся, текущее
+// прервётся при ближайшей проверке отмены.
+func (s *wgProbeState) cancelProbe() {
+	s.mu.Lock()
+	s.stopped = true
+	s.cancelOnce.Do(func() { close(s.cancel) })
+	s.mu.Unlock()
+}
+
+func (s *wgProbeState) cancelled() bool {
+	select {
+	case <-s.cancel:
+		return true
+	default:
+		return false
+	}
+}
+
+func (s *wgProbeState) handshakeStarted() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.started
+}
+
+func (s *wgProbeState) finish() {
+	s.doneOnce.Do(func() { close(s.done) })
+}
+
 // probeWGHandshake измеряет задержку до WG/AWG-сервера настоящим рукопожатием
 // WireGuard через amneziawg-go. Работает, даже если сервер блокирует ICMP и TCP
-// (обычная ситуация для UDP-порта WireGuard).
-func probeWGHandshake(p *profiles.Loaded) int {
+// (обычная ситуация для UDP-порта WireGuard). st может быть nil (без отмены).
+func probeWGHandshake(p *profiles.Loaded, st *wgProbeState) int {
 	if p == nil || p.WG == nil {
+		return 0
+	}
+	if st != nil && st.cancelled() {
 		return 0
 	}
 	cfg := p.WG
@@ -36,10 +99,24 @@ func probeWGHandshake(p *profiles.Loaded) int {
 	}
 	// Две попытки: первая может потеряться, если сеть ещё поднимается.
 	for attempt := 0; attempt < 2; attempt++ {
-		if ms := probeWGHandshakeOnce(cfg, peer, endpoint); ms > 0 {
+		if st != nil && st.cancelled() {
+			return 0
+		}
+		if ms := probeWGHandshakeOnce(cfg, peer, endpoint, st); ms > 0 {
 			return ms
 		}
-		time.Sleep(150 * time.Millisecond)
+		if st != nil {
+			select {
+			case <-time.After(150 * time.Millisecond):
+			case <-st.cancel:
+				return 0
+			}
+		} else {
+			time.Sleep(150 * time.Millisecond)
+		}
+		if st != nil && st.cancelled() {
+			return 0
+		}
 	}
 	return 0
 }
@@ -52,7 +129,9 @@ func probePeerEndpoint(cfg *wgcfg.Config) (*wgcfg.Peer, string, error) {
 		}
 		host := peer.Endpoint.Host
 		if ip, err := netip.ParseAddr(host); err != nil {
-			addrs, lerr := net.LookupIP(host)
+			ctx, cancel := context.WithTimeout(context.Background(), 1200*time.Millisecond)
+			addrs, lerr := net.DefaultResolver.LookupIP(ctx, "ip", host)
+			cancel()
 			if lerr != nil || len(addrs) == 0 {
 				continue
 			}
@@ -78,7 +157,10 @@ func probePeerEndpoint(cfg *wgcfg.Config) (*wgcfg.Peer, string, error) {
 	return nil, "", errors.New("нет пира с Endpoint")
 }
 
-func probeWGHandshakeOnce(cfg *wgcfg.Config, peer *wgcfg.Peer, endpoint string) int {
+func probeWGHandshakeOnce(cfg *wgcfg.Config, peer *wgcfg.Peer, endpoint string, st *wgProbeState) int {
+	if st != nil && st.cancelled() {
+		return 0
+	}
 	privHex, err := wgKeyHex(cfg.Interface.PrivateKey)
 	if err != nil {
 		return 0
@@ -102,6 +184,9 @@ func probeWGHandshakeOnce(cfg *wgcfg.Config, peer *wgcfg.Peer, endpoint string) 
 	b.WriteString("persistent_keepalive_interval=25\n")
 	writeAWGParams(&b, cfg.Interface.AWG)
 
+	if st != nil && !st.beginHandshake() {
+		return 0
+	}
 	tunDev := newProbeTUN()
 	dev := device.NewDevice(tunDev, conn.NewStdNetBind(), device.NewLogger(device.LogLevelSilent, ""))
 	defer dev.Close()
@@ -122,6 +207,9 @@ func probeWGHandshakeOnce(cfg *wgcfg.Config, peer *wgcfg.Peer, endpoint string) 
 	tunDev.inject(tuntest.Ping(netip.MustParseAddr("1.1.1.1"), src))
 	deadline := start.Add(1600 * time.Millisecond)
 	for time.Now().Before(deadline) {
+		if st != nil && st.cancelled() {
+			return 0
+		}
 		if state, err := dev.IpcGet(); err == nil && handshakeCompleted(state) {
 			ms := int(time.Since(start).Milliseconds())
 			if ms < 1 {

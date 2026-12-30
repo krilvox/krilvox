@@ -79,6 +79,7 @@ type Supervisor struct {
 
 	latencies        map[string]int
 	lastLatencyProbe time.Time
+	wgProbes         map[string]*wgProbeState
 
 	appliedTunnelRoutes []appliedRoute
 	appliedBypassRoutes []appliedRoute
@@ -131,6 +132,7 @@ func New(paths store.AppPaths) *Supervisor {
 		missingTicks:    map[string]int{},
 		hostRoutes:      map[string][]netip.Prefix{},
 		latencies:       map[string]int{},
+		wgProbes:        map[string]*wgProbeState{},
 		trafficPrev:     map[string]trafficPrev{},
 		trafficSpeed:    map[string][2]float64{},
 		trafficHistory:  map[string][][2]float64{},

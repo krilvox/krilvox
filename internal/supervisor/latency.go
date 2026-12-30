@@ -24,9 +24,17 @@ type latencyTarget struct {
 	icmp bool
 	// profile — исходный профиль для WG/AWG (нужен для пробного рукопожатия).
 	profile *profiles.Loaded
-	// connected — профиль сейчас подключён: пробное рукопожатие тем же
-	// ключом увело бы сессию сервера на пробный сокет и оборвало туннель.
-	connected bool
+	// busy — профиль подключён, подключается, отключается или ожидает
+	// восстановления: пробное рукопожатие тем же ключом запрещено (оно
+	// использует тот же ключ и может сорвать рукопожатие реального туннеля),
+	// а кэш задержки сохраняем.
+	busy bool
+	// probe — состояние фоновой пробы для отмены при начале подключения.
+	probe *wgProbeState
+}
+
+func (t latencyTarget) cancelled() bool {
+	return t.probe != nil && t.probe.cancelled()
 }
 
 func latencyTargetFor(p *profiles.Loaded) (latencyTarget, bool) {
@@ -47,20 +55,80 @@ func latencyTargetFor(p *profiles.Loaded) (latencyTarget, bool) {
 }
 
 func (t latencyTarget) measure() int {
+	if t.cancelled() {
+		return 0
+	}
 	if t.icmp {
 		if ms := probeICMP(t.host); ms > 0 {
 			return ms
 		}
+		if t.cancelled() {
+			return 0
+		}
 		if ms := probeSystemPing(t.host); ms > 0 {
 			return ms
 		}
-		if !t.connected && t.profile != nil {
-			if ms := probeWGHandshake(t.profile); ms > 0 {
+		if t.cancelled() {
+			return 0
+		}
+		if !t.busy && t.profile != nil {
+			if ms := probeWGHandshake(t.profile, t.probe); ms > 0 {
 				return ms
 			}
 		}
 	}
+	if t.cancelled() {
+		return 0
+	}
 	return probeTCP(t.host, t.port)
+}
+
+// profileBusy сообщает, что профиль уже использует (или использует) свой
+// WireGuard-ключ: проба-рукопожатие в это время недопустима.
+func (s *Supervisor) profileBusy(id string) bool {
+	if _, ok := s.running[id]; ok {
+		return true
+	}
+	if s.connecting[id] || s.disconnecting[id] {
+		return true
+	}
+	return s.connectedWant[id]
+}
+
+// beginWGProbe регистрирует фоновую пробу профиля (вызывается в цикле
+// супервизора). nil — профиль занят или проба уже идёт.
+func (s *Supervisor) beginWGProbe(id string) *wgProbeState {
+	if s.profileBusy(id) {
+		return nil
+	}
+	if _, ok := s.wgProbes[id]; ok {
+		return nil
+	}
+	st := newWGProbeState()
+	s.wgProbes[id] = st
+	return st
+}
+
+// cancelWGProbe отменяет фоновую пробу профиля и, если проба уже запускала
+// рукопожатие, ждёт её остановки. Вызывается в цикле супервизора перед
+// запуском туннеля.
+func (s *Supervisor) cancelWGProbe(id string, wait time.Duration) {
+	st, ok := s.wgProbes[id]
+	if !ok {
+		return
+	}
+	st.cancelProbe()
+	delete(s.wgProbes, id)
+	if !st.handshakeStarted() {
+		return
+	}
+	if wait <= 0 {
+		wait = 2 * time.Second
+	}
+	select {
+	case <-st.done:
+	case <-time.After(wait):
+	}
 }
 
 var pingTimeRe = regexp.MustCompile(`(?i)[=<]\s*(\d+)\s*(?:ms|мс)`)
@@ -88,10 +156,19 @@ func probeSystemPing(host string) int {
 func (s *Supervisor) probeLatencies() {
 	var targets []latencyTarget
 	for _, p := range s.profiles {
-		if t, ok := latencyTargetFor(p); ok {
-			_, t.connected = s.running[p.Meta.ID]
-			targets = append(targets, t)
+		t, ok := latencyTargetFor(p)
+		if !ok {
+			continue
 		}
+		t.busy = s.profileBusy(p.Meta.ID)
+		if t.icmp && t.profile != nil && !t.busy {
+			if st := s.beginWGProbe(p.Meta.ID); st != nil {
+				t.probe = st
+			} else {
+				t.busy = true
+			}
+		}
+		targets = append(targets, t)
 	}
 	if len(targets) == 0 {
 		return
@@ -106,10 +183,20 @@ func (s *Supervisor) probeLatencies() {
 				defer wg.Done()
 				defer func() { <-sem }()
 				ms := t.measure()
+				if t.probe != nil {
+					t.probe.finish()
+				}
+				cancelled := t.cancelled()
 				s.do(func() {
+					if t.probe != nil && s.wgProbes[t.id] == t.probe {
+						delete(s.wgProbes, t.id)
+					}
+					if cancelled {
+						return
+					}
 					if ms > 0 {
 						s.latencies[t.id] = ms
-					} else if !t.connected {
+					} else if !t.busy {
 						delete(s.latencies, t.id)
 					}
 				})
@@ -134,17 +221,37 @@ func (s *Supervisor) Ping(id string) int {
 			res <- 0
 			return
 		}
-		_, t.connected = s.running[id]
+		t.busy = s.profileBusy(id)
+		var st *wgProbeState
+		if t.icmp && t.profile != nil && !t.busy {
+			if st = s.beginWGProbe(id); st != nil {
+				t.probe = st
+			} else {
+				t.busy = true
+			}
+		}
 		cached := s.latencies[id]
 		go func() {
 			ms := t.measure()
-			if ms <= 0 && t.connected && cached > 0 {
+			if st != nil {
+				st.finish()
+			}
+			cancelled := st != nil && st.cancelled()
+			if cancelled {
+				ms = 0
+			} else if ms <= 0 && t.busy && cached > 0 {
 				ms = cached
 			}
 			s.do(func() {
+				if st != nil && s.wgProbes[t.id] == st {
+					delete(s.wgProbes, t.id)
+				}
+				if cancelled {
+					return
+				}
 				if ms > 0 {
 					s.latencies[t.id] = ms
-				} else if !t.connected {
+				} else if !t.busy {
 					delete(s.latencies, t.id)
 				}
 				s.refreshView()
