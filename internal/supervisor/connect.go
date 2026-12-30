@@ -203,6 +203,14 @@ func (s *Supervisor) connectInner(p *profiles.Loaded) error {
 		s.rollbackRun(id)
 		return err
 	}
+	if fresh, err := platform.Snapshot(); err == nil {
+		s.lastSnapshot = fresh
+		s.snapshotLoaded = true
+		if a, missing := s.missingTunnelRoute(fresh); missing {
+			s.rollbackRun(id)
+			return fmt.Errorf("маршрут %s через интерфейс %s не добавился в таблицу маршрутизации", a.Prefix, tunnelName)
+		}
+	}
 	if p.WG != nil {
 		s.setBusy("Проверка рукопожатия: " + p.Meta.Name)
 		if err := s.verifyWGHandshake(p, tunnelName); err != nil {
@@ -740,6 +748,17 @@ func (s *Supervisor) disconnectProfile(id string) {
 	s.refreshView()
 }
 
+// missingTunnelRoute находит применённый маршрут, которого нет в текущей
+// таблице маршрутизации (например, его сбросила перенастройка интерфейса).
+func (s *Supervisor) missingTunnelRoute(snap platform.NetSnapshot) (appliedRoute, bool) {
+	for _, a := range s.appliedTunnelRoutes {
+		if !snap.HasRoute(a.Prefix, a.IfIndex, a.NextHop) {
+			return a, true
+		}
+	}
+	return appliedRoute{}, false
+}
+
 func (s *Supervisor) healthTick() {
 	if len(s.running) == 0 && !s.killState.Active() {
 		return
@@ -752,6 +771,14 @@ func (s *Supervisor) healthTick() {
 	s.lastSnapshot = snap
 	s.snapshotLoaded = true
 	s.updateTraffic(&snap)
+	if a, missing := s.missingTunnelRoute(snap); missing {
+		s.log("warn", fmt.Sprintf("маршрут %s пропал из таблицы маршрутизации — восстанавливаю", a.Prefix))
+		if err := s.replanAndApplyWith(false, snap); err != nil {
+			s.log("error", fmt.Sprintf("восстановление маршрутов: %v", err))
+		} else {
+			s.refreshView()
+		}
+	}
 	changed := false
 	ids := make([]string, 0, len(s.running))
 	for id := range s.running {

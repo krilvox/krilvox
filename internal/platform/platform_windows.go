@@ -106,9 +106,6 @@ func Snapshot() (NetSnapshot, error) {
 		}
 		if rows, err := winipcfg.GetIPForwardTable2(fam.af); err == nil {
 			for _, r := range rows {
-				if r.DestinationPrefix.PrefixLength != 0 {
-					continue
-				}
 				nh := r.NextHop.IP()
 				if nh == nil {
 					continue
@@ -117,9 +114,24 @@ func Snapshot() (NetSnapshot, error) {
 				if metric > 0x7fffffff {
 					metric = 0x7fffffff
 				}
-				snap.Defaults = append(snap.Defaults, DefaultRoute{
-					IfIndex: r.InterfaceIndex, Alias: aliasOf[r.InterfaceIndex], Family: fam.name,
-					NextHop: nh.String(), RouteMetric: metric,
+				if r.DestinationPrefix.PrefixLength == 0 {
+					snap.Defaults = append(snap.Defaults, DefaultRoute{
+						IfIndex: r.InterfaceIndex, Alias: aliasOf[r.InterfaceIndex], Family: fam.name,
+						NextHop: nh.String(), RouteMetric: metric,
+					})
+					continue
+				}
+				ipnet := r.DestinationPrefix.IPNet()
+				if ipnet.IP == nil {
+					continue
+				}
+				ones, bits := ipnet.Mask.Size()
+				if ones == 0 && bits == 0 {
+					continue
+				}
+				snap.Routes = append(snap.Routes, RouteEntry{
+					Prefix: ipnet.String(), IfIndex: r.InterfaceIndex, Alias: aliasOf[r.InterfaceIndex],
+					Family: fam.name, NextHop: nh.String(), RouteMetric: metric,
 				})
 			}
 		}
@@ -170,34 +182,21 @@ func RunNetOps(ops []NetOp) error {
 	for _, op := range ops {
 		switch op.Kind {
 		case OpRemoveRoute:
-			lines = append(lines, fmt.Sprintf(
-				"Remove-NetRoute -DestinationPrefix '%s' -InterfaceIndex %d -NextHop '%s' -PolicyStore ActiveStore -Confirm:$false -ErrorAction SilentlyContinue | Out-Null",
-				psQuote(op.Prefix), op.IfIndex, psQuote(op.NextHop)))
-		case OpAddRoute:
-			family := "IPv4"
-			if strings.Contains(op.Prefix, ":") {
-				family = "IPv6"
+			if err := removeRouteNative(op.IfIndex, op.Prefix, op.NextHop); err != nil {
+				return err
 			}
+		case OpAddRoute:
 			metric := op.Metric
 			if metric == 0 {
 				metric = 1
 			}
-			// Маршрут мог остаться от прошлого запуска (или быть добавлен
-			// параллельно) — сначала убираем точное совпадение, а «already exists»
-			// в добавлении считаем успехом, чтобы синхронизация была идемпотентной.
-			lines = append(lines, fmt.Sprintf(
-				"Remove-NetRoute -DestinationPrefix '%s' -InterfaceIndex %d -NextHop '%s' -PolicyStore ActiveStore -Confirm:$false -ErrorAction SilentlyContinue | Out-Null; "+
-					"try { New-NetRoute -DestinationPrefix '%s' -InterfaceIndex %d -NextHop '%s' -RouteMetric %d -AddressFamily '%s' -PolicyStore ActiveStore -ErrorAction Stop | Out-Null } catch { if ($_.Exception.Message -notlike '*already exists*') { throw 'маршрут %s: ' + $_.Exception.Message } }",
-				psQuote(op.Prefix), op.IfIndex, psQuote(op.NextHop),
-				psQuote(op.Prefix), op.IfIndex, psQuote(op.NextHop), metric, family, psQuote(op.Prefix)))
-		case OpSetMetric:
-			family := "IPv4"
-			if strings.EqualFold(op.Family, "IPv6") {
-				family = "IPv6"
+			if err := addRouteNative(op.IfIndex, op.Prefix, op.NextHop, metric); err != nil {
+				return err
 			}
-			lines = append(lines, fmt.Sprintf(
-				"try { Set-NetIPInterface -InterfaceIndex %d -AddressFamily '%s' -InterfaceMetric %d -PolicyStore ActiveStore -ErrorAction Stop | Out-Null } catch { throw 'метрика интерфейса %d: ' + $_.Exception.Message }",
-				op.IfIndex, family, op.Metric, op.IfIndex))
+		case OpSetMetric:
+			if err := setInterfaceMetricNative(op.IfIndex, op.Family, op.Metric); err != nil {
+				return err
+			}
 		case OpSetDNS:
 			var servers []string
 			for _, s := range append(append([]string{}, op.V4...), op.V6...) {
@@ -210,6 +209,9 @@ func RunNetOps(ops []NetOp) error {
 			lines = append(lines, fmt.Sprintf(
 				"try { Set-DnsClientServerAddress -InterfaceIndex %d -ResetServerAddresses -ErrorAction Stop | Out-Null } catch { }", op.IfIndex))
 		}
+	}
+	if len(lines) == 0 {
+		return nil
 	}
 	_, err := runPS(strings.Join(lines, "\n"))
 	return err

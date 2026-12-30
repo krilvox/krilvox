@@ -43,15 +43,23 @@ type interfaceWatcher struct {
 	changeCallbacks4        []winipcfg.ChangeCallback
 	changeCallbacks6        []winipcfg.ChangeCallback
 	storedEvents            []interfaceWatcherEvent
+	configured4             bool
+	configured6             bool
 }
 
 func (iw *interfaceWatcher) setup(family winipcfg.AddressFamily) {
 	var changeCallbacks *[]winipcfg.ChangeCallback
 	var ipversion string
 	if family == windows.AF_INET {
+		if iw.configured4 {
+			return
+		}
 		changeCallbacks = &iw.changeCallbacks4
 		ipversion = "v4"
 	} else if family == windows.AF_INET6 {
+		if iw.configured6 {
+			return
+		}
 		changeCallbacks = &iw.changeCallbacks6
 		ipversion = "v6"
 	} else {
@@ -70,6 +78,11 @@ func (iw *interfaceWatcher) setup(family winipcfg.AddressFamily) {
 	if err != nil {
 		iw.errors <- interfaceWatcherError{services.ErrorSetNetConfig, err}
 		return
+	}
+	if family == windows.AF_INET {
+		iw.configured4 = true
+	} else {
+		iw.configured6 = true
 	}
 }
 

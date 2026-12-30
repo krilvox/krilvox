@@ -46,13 +46,43 @@ type AdapterInfo struct {
 	Status      string `json:"status"`
 }
 
+type RouteEntry struct {
+	Prefix      string `json:"prefix"`
+	IfIndex     uint32 `json:"ifIndex"`
+	Alias       string `json:"alias"`
+	Family      string `json:"family"`
+	NextHop     string `json:"nextHop"`
+	RouteMetric uint32 `json:"routeMetric"`
+}
+
 type NetSnapshot struct {
 	Interfaces []NetInterface `json:"interfaces"`
 	IPs        []NetIP        `json:"ips"`
 	Defaults   []DefaultRoute `json:"defaults"`
+	Routes     []RouteEntry   `json:"routes"`
 	Adapters   []AdapterInfo  `json:"adapters"`
 	Stats      []AdapterStats `json:"stats"`
 	Admin      bool           `json:"admin"`
+}
+
+// HasRoute проверяет наличие маршрута до префикса через интерфейс с заданным
+// шлюзом (0.0.0.0/:: — on-link).
+func (s *NetSnapshot) HasRoute(prefix string, ifIndex uint32, nextHop string) bool {
+	want, err := netip.ParsePrefix(prefix)
+	if err != nil {
+		return false
+	}
+	want = want.Masked()
+	for _, r := range s.Routes {
+		if r.IfIndex != ifIndex || r.NextHop != nextHop {
+			continue
+		}
+		got, err := netip.ParsePrefix(r.Prefix)
+		if err == nil && got.Masked() == want {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *NetSnapshot) InterfaceMetric(ifIndex uint32, family string) uint32 {
