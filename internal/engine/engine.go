@@ -9,6 +9,7 @@ import (
 
 	"krilvox/internal/model"
 	"krilvox/internal/store"
+	"krilvox/internal/torproxy"
 	"krilvox/internal/xraycore"
 )
 
@@ -172,5 +173,16 @@ func (m *Manager) EngineViews() []model.EngineView {
 			Note: "Xray-core встроен в Krilvox как Go-модуль: внешний xray.exe не нужен, TUN (Wintun) и локальный SOCKS5 на 127.0.0.1.",
 		},
 	}
+	torBin := torproxy.FindBinary(m.Paths)
+	torReady := torBin != ""
+	torPath := "встроен в Krilvox"
+	if torReady {
+		torPath = torBin
+	}
+	views = append(views, model.EngineView{
+		Component: "tor", Title: "Tor", Ready: torReady, Version: torproxy.BundleVersion,
+		Path: torPath, Managed: false,
+		Note: "Встроенный Tor: локальный SOCKS5 127.0.0.1:9050 запускается автоматически при VPN с полным покрытием сети и работает только через VPN.",
+	})
 	return views
 }

@@ -222,13 +222,19 @@ export const I18N = {
     "speedTest.error": "Ошибка: {err}",
     "speedTest.hint": "Измеряется через Cloudflare (speed.cloudflare.com).",
 
+    "tor.title": "Tor-прокси",
+    "tor.active": "Активен через VPN",
+    "tor.socks": "SOCKS5 (TCP)",
+    "tor.hint": "Укажите 127.0.0.1:9050 в приложении — трафик Tor идёт только через VPN и без VPN не работает.",
+    "tor.error": "Tor не запущен",
+
     "about.title": "О программе",
     "about.version": "Версия {v}",
     "about.desc": "VPN-клиент для WireGuard, AmneziaWG 3.1 и Xray в одном окне: несколько туннелей одновременно, маршруты, DNS, kill switch и защита от утечек.",
     "about.engines": "Движки",
     "about.builtin": "встроен",
     "about.repo": "Открыть на GitHub",
-    "about.foot": "Krilvox · WireGuard · AmneziaWG · Xray",
+    "about.foot": "Krilvox · WireGuard · AmneziaWG · Xray · Tor",
 
     "engines.title": "Движки и обновления",
     "engines.ready": "готов",
@@ -512,13 +518,19 @@ export const I18N = {
     "speedTest.error": "Error: {err}",
     "speedTest.hint": "Measured via Cloudflare (speed.cloudflare.com).",
 
+    "tor.title": "Tor proxy",
+    "tor.active": "Active through VPN",
+    "tor.socks": "SOCKS5 (TCP)",
+    "tor.hint": "Point an app at 127.0.0.1:9050 — Tor traffic goes only through the VPN and stops without it.",
+    "tor.error": "Tor is not running",
+
     "about.title": "About",
     "about.version": "Version {v}",
     "about.desc": "VPN client for WireGuard, AmneziaWG 3.1 and Xray in one window: multiple tunnels at once, routing, DNS, kill switch and leak protection.",
     "about.engines": "Engines",
     "about.builtin": "built-in",
     "about.repo": "Open on GitHub",
-    "about.foot": "Krilvox · WireGuard · AmneziaWG · Xray",
+    "about.foot": "Krilvox · WireGuard · AmneziaWG · Xray · Tor",
 
     "engines.title": "Engines & updates",
     "engines.ready": "ready",

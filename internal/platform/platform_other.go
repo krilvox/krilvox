@@ -19,6 +19,8 @@ func Snapshot() (NetSnapshot, error) {
 func RunNetOps(ops []NetOp) error                         { return ErrorUnsupported() }
 func KillSwitchRemoveRules() error                        { return ErrorUnsupported() }
 func KillSwitchInstallRules([]netip.Addr, []string) error { return ErrorUnsupported() }
+func TorInstallRules(string, []string) error              { return ErrorUnsupported() }
+func TorRemoveRules() error                               { return ErrorUnsupported() }
 func RestoreDefaults([]RemovedDefault) error              { return ErrorUnsupported() }
 func CleanupStale(*KillSwitchState) error                 { return nil }
 func ProbeWSL() model.WslStatus {

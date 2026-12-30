@@ -219,6 +219,7 @@ func (s *Supervisor) connectInner(p *profiles.Loaded) error {
 		}
 	}
 	delete(s.missingTicks, id)
+	s.syncTor()
 	return nil
 }
 
@@ -268,6 +269,7 @@ func (s *Supervisor) rollbackRun(id string) {
 		_ = s.syncBypassRoutes(&snap)
 		_ = s.replanAndApplyWith(true, snap)
 	}
+	s.syncTor()
 }
 
 func (s *Supervisor) waitForInterface(r *Running, timeout time.Duration) (uint32, error) {
@@ -745,6 +747,7 @@ func (s *Supervisor) disconnectProfile(id string) {
 	if p, ok := s.findProfile(id); ok {
 		s.log("info", fmt.Sprintf("«%s» отключён", p.Meta.Name))
 	}
+	s.syncTor()
 	s.refreshView()
 }
 
@@ -771,11 +774,15 @@ func (s *Supervisor) healthTick() {
 	s.lastSnapshot = snap
 	s.snapshotLoaded = true
 	s.updateTraffic(&snap)
+	// Сначала гасим Tor, если его VPN-маршрут пропал, и только потом чиним
+	// маршруты: так трафик Tor не утечёт в физическую сеть.
+	s.syncTor()
 	if a, missing := s.missingTunnelRoute(snap); missing {
 		s.log("warn", fmt.Sprintf("маршрут %s пропал из таблицы маршрутизации — восстанавливаю", a.Prefix))
 		if err := s.replanAndApplyWith(false, snap); err != nil {
 			s.log("error", fmt.Sprintf("восстановление маршрутов: %v", err))
 		} else {
+			s.syncTor()
 			s.refreshView()
 		}
 	}
@@ -824,6 +831,7 @@ func (s *Supervisor) healthTick() {
 		if err := s.replanAndApplyWith(false, snap); err != nil {
 			s.log("error", fmt.Sprintf("пересборка после аварии: %v", err))
 		}
+		s.syncTor()
 		s.refreshView()
 		return
 	}
@@ -861,6 +869,7 @@ func (s *Supervisor) healthTick() {
 			s.log("warn", fmt.Sprintf("health: пересборка маршрутов масок хостов: %v", err))
 		}
 	}
+	s.syncTor()
 	if adminChanged || len(s.running) > 0 {
 		s.refreshView()
 	}

@@ -18,6 +18,7 @@ import (
 	"krilvox/internal/profiles"
 	"krilvox/internal/routing"
 	"krilvox/internal/store"
+	"krilvox/internal/torproxy"
 	"krilvox/internal/updater"
 	"krilvox/internal/wgcfg"
 	"krilvox/internal/xraycfg"
@@ -89,6 +90,11 @@ type Supervisor struct {
 	killError           string
 	lastPhysicalAliases []string
 
+	// Встроенный Tor: поднимается только при VPN с полным покрытием сети.
+	tor         *torproxy.Manager
+	torRulesKey string
+	torLastTry  time.Time
+
 	lastSnapshot   platform.NetSnapshot
 	snapshotLoaded bool
 
@@ -122,6 +128,7 @@ func New(paths store.AppPaths) *Supervisor {
 		paths:           paths,
 		store:           st,
 		engine:          engine.NewManager(paths),
+		tor:             torproxy.New(paths),
 		cmds:            make(chan func(), 64),
 		stopCh:          make(chan struct{}),
 		doneCh:          make(chan struct{}),
@@ -389,6 +396,8 @@ func (s *Supervisor) Shutdown() {
 }
 
 func (s *Supervisor) shutdownInternal() {
+	// Tor гасим первым, до снятия маршрутов VPN.
+	s.stopTor("")
 	ids := make([]string, 0, len(s.running))
 	for id := range s.running {
 		ids = append(ids, id)
@@ -689,6 +698,10 @@ func (s *Supervisor) refreshView() {
 	s.state.KillSwitchSetting = s.settings.KillSwitch
 	s.state.KillSwitchActive = s.killState.Active()
 	s.state.KillSwitchError = s.killError
+	torActive, torAddr, torErr := s.tor.Status()
+	s.state.TorActive = torActive
+	s.state.TorAddr = torAddr
+	s.state.TorError = torErr
 	s.state.Admin = s.lastSnapshot.Admin
 	s.state.Supported = platform.IsSupported()
 	s.state.Engines = s.engineViews()

@@ -595,6 +595,21 @@ function heroCard(p) {
   </section>`;
 }
 
+function torCard() {
+  if (!state.torActive && !state.torError) return "";
+  const status = state.torActive
+    ? `<span class="tor-status on"><i class="live-dot on"></i>${esc(t("tor.active"))}</span>`
+    : `<span class="tor-status">${esc(t("tor.error"))}</span>`;
+  const body = state.torActive
+    ? `<div class="tor-row"><span>${esc(t("tor.socks"))}</span><b class="mono">${esc(state.torAddr || "127.0.0.1:9050")}</b></div>
+       <div class="hint">${esc(t("tor.hint"))}</div>`
+    : `<div class="hint err">${esc(locBackend(state.torError))}</div>`;
+  return `<section class="card tor-card">
+    <div class="tor-head"><span class="eyebrow">${esc(t("tor.title"))}</span>${status}</div>
+    <div class="tor-body">${body}</div>
+  </section>`;
+}
+
 function alertsCard(p) {
   const items = [];
   if (p.error) items.push(`<li class="err">${esc(locBackend(p.error))}</li>`);
@@ -960,6 +975,7 @@ function detailsSignature(p) {
     warnings: p.warnings, details: p.details, hostMasks: p.hostMasks, effectiveRoutes: p.effectiveRoutes,
     endpoints: p.endpoints, socksPort: p.socksPort, tunnelName: p.tunnelName, awgVersionHint: p.awgVersionHint,
     latencyMs: p.latencyMs || 0,
+    torActive: !!state.torActive, torAddr: state.torAddr || "", torError: state.torError || "",
     theme: prefs.theme, lang: uiLang,
   });
 }
@@ -995,7 +1011,7 @@ function renderDetails() {
   chartYKey = "";
   chartHover = -1;
   chartSeries = null;
-  panel.innerHTML = heroCard(p) + alertsCard(p) + speedCard(p) + statsRow(p) + featuresRow();
+  panel.innerHTML = heroCard(p) + torCard() + alertsCard(p) + speedCard(p) + statsRow(p) + featuresRow();
   panel.scrollTop = prevScroll;
   requestAnimationFrame(() => drawSpeedChart(p));
 }
