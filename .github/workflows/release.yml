@@ -233,10 +233,11 @@ jobs:
           - Tunnel routes are added and removed with the Windows routing API (the same mechanism the official WireGuard client uses), so split-tunnel networks such as 10.60.0.0/24 reliably reach the tunnel interface.
           - After connecting, Krilvox verifies that the tunnel route is actually present in the system routing table; a missing route is restored automatically while connected.
           - WireGuard/AmneziaWG connections verify a real handshake before reporting Connected, and background handshake probes no longer run concurrently with an active tunnel using the same key.
-
+          - Auto-restore after reboot/start now brings up all saved WG/AWG tunnels in parallel: engines start and handshakes are verified simultaneously, then routes are applied with one plan.
           - The tunnel filter moved into an icon next to the search box: it opens a filter list and shows the number of filtered tunnels when a filter or search is active.
-- Installer no longer prints garbled taskkill output during installation or uninstallation.
-### Downloads
+          - Installer no longer prints garbled taskkill output during installation or uninstallation.
+
+          ### Downloads
           - **Windows (x64)** — installer \`Krilvox-${VERSION}-win64-setup.exe\`: Install to Program Files, shortcuts and uninstaller included; Xray, wintun and Xray-core are embedded in the binary.
           - **Linux (x64)** — preview build: the network layer (tunnels, routes, kill switch) is Windows-only.
           - **macOS (arm64, x64)** — preview build (\`.dmg\`): the network layer is Windows-only.

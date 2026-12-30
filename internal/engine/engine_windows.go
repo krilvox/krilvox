@@ -99,6 +99,8 @@ func copyFileAtomic(src, dst string) error {
 }
 
 func (m *Manager) prepareServiceHost() (string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	self, err := os.Executable()
 	if err != nil {
 		return "", err

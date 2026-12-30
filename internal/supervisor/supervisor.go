@@ -120,32 +120,44 @@ type Supervisor struct {
 	restoreQueue    []string
 	restoreAttempts map[string]int
 	restoreAt       time.Time
+
+	// Параллельный автозапуск WG/AWG-туннелей после старта.
+	restoreResults       chan restoreStartResult
+	restoreVerifyResults chan restoreVerifyResult
+	restoreBatchActive   bool
+	restoreVerifyActive  bool
+	restoreStartPending  int
+	restoreVerifyPending int
+	restoreStartOK       map[string]*Running
+	restoreBatchProfiles map[string]*profiles.Loaded
 }
 
 func New(paths store.AppPaths) *Supervisor {
 	st := store.New(paths)
 	s := &Supervisor{
-		paths:           paths,
-		store:           st,
-		engine:          engine.NewManager(paths),
-		tor:             torproxy.New(paths),
-		cmds:            make(chan func(), 64),
-		stopCh:          make(chan struct{}),
-		doneCh:          make(chan struct{}),
-		running:         map[string]*Running{},
-		connecting:      map[string]bool{},
-		disconnecting:   map[string]bool{},
-		errors:          map[string]string{},
-		missingTicks:    map[string]int{},
-		hostRoutes:      map[string][]netip.Prefix{},
-		latencies:       map[string]int{},
-		wgProbes:        map[string]*wgProbeState{},
-		trafficPrev:     map[string]trafficPrev{},
-		trafficSpeed:    map[string][2]float64{},
-		trafficHistory:  map[string][][2]float64{},
-		fetchingSubs:    map[string]bool{},
-		connectedWant:   map[string]bool{},
-		restoreAttempts: map[string]int{},
+		paths:                paths,
+		store:                st,
+		engine:               engine.NewManager(paths),
+		tor:                  torproxy.New(paths),
+		cmds:                 make(chan func(), 64),
+		stopCh:               make(chan struct{}),
+		doneCh:               make(chan struct{}),
+		running:              map[string]*Running{},
+		connecting:           map[string]bool{},
+		disconnecting:        map[string]bool{},
+		errors:               map[string]string{},
+		missingTicks:         map[string]int{},
+		hostRoutes:           map[string][]netip.Prefix{},
+		latencies:            map[string]int{},
+		wgProbes:             map[string]*wgProbeState{},
+		trafficPrev:          map[string]trafficPrev{},
+		trafficSpeed:         map[string][2]float64{},
+		trafficHistory:       map[string][][2]float64{},
+		fetchingSubs:         map[string]bool{},
+		connectedWant:        map[string]bool{},
+		restoreAttempts:      map[string]int{},
+		restoreResults:       make(chan restoreStartResult, 32),
+		restoreVerifyResults: make(chan restoreVerifyResult, 32),
 	}
 	s.initialize()
 	return s
@@ -330,8 +342,12 @@ func (s *Supervisor) StartBackground() {
 }
 
 // tryRestore подключает сохранённые профили после запуска/перезагрузки ПК.
+// WG/AWG-туннели стартуют параллельно, остальные (Xray) — по очереди.
 // Вызывается в цикле супервизора; ошибки не показываются тостами.
 func (s *Supervisor) tryRestore() {
+	if s.restoreBatchActive || s.restoreVerifyActive {
+		return
+	}
 	if len(s.restoreQueue) == 0 {
 		return
 	}
@@ -344,32 +360,58 @@ func (s *Supervisor) tryRestore() {
 		s.restoreQueue = nil
 		return
 	}
+	var wgJobs []*profiles.Loaded
+	var remaining []string
+	for _, id := range s.restoreQueue {
+		if !s.connectedWant[id] {
+			continue
+		}
+		if _, ok := s.running[id]; ok {
+			delete(s.restoreAttempts, id)
+			continue
+		}
+		if s.connecting[id] {
+			remaining = append(remaining, id)
+			continue
+		}
+		p, ok := s.findProfile(id)
+		if !ok {
+			delete(s.connectedWant, id)
+			s.persistConnected()
+			continue
+		}
+		if p.WG != nil {
+			wgJobs = append(wgJobs, p)
+			continue
+		}
+		remaining = append(remaining, id)
+	}
+	s.restoreQueue = remaining
+	if len(wgJobs) > 0 {
+		s.startRestoreBatch(wgJobs)
+		return
+	}
+	if len(s.restoreQueue) == 0 {
+		return
+	}
 	id := s.restoreQueue[0]
-	if !s.connectedWant[id] {
-		s.restoreQueue = s.restoreQueue[1:]
-		return
-	}
-	if _, ok := s.running[id]; ok {
-		s.restoreQueue = s.restoreQueue[1:]
-		return
-	}
+	s.restoreQueue = s.restoreQueue[1:]
 	p, ok := s.findProfile(id)
 	if !ok {
 		delete(s.connectedWant, id)
 		s.persistConnected()
-		s.restoreQueue = s.restoreQueue[1:]
 		return
 	}
 	if err := s.connectProfileMode(id, true); err != nil {
 		s.restoreAttempts[id]++
 		if s.restoreAttempts[id] < 6 {
+			s.restoreQueue = append([]string{id}, s.restoreQueue...)
 			s.restoreAt = time.Now().Add(4 * time.Second)
 			return
 		}
 		s.log("warn", fmt.Sprintf("автоподключение «%s» не удалось: %v", p.Meta.Name, err))
 	}
 	delete(s.restoreAttempts, id)
-	s.restoreQueue = s.restoreQueue[1:]
 	s.restoreAt = time.Now().Add(500 * time.Millisecond)
 }
 
@@ -449,6 +491,10 @@ func (s *Supervisor) loop() {
 			return
 		case fn := <-s.cmds:
 			fn()
+		case res := <-s.restoreResults:
+			s.handleRestoreStartResult(res)
+		case res := <-s.restoreVerifyResults:
+			s.handleRestoreVerifyResult(res)
 		case <-ticker.C:
 			for {
 				select {
@@ -471,7 +517,7 @@ func (s *Supervisor) loop() {
 				s.lastSubCheck = time.Now()
 				s.refreshStaleSubscriptions()
 			}
-			if len(s.restoreQueue) > 0 && time.Now().After(s.restoreAt) {
+			if len(s.restoreQueue) > 0 && !s.restoreBatchActive && !s.restoreVerifyActive && time.Now().After(s.restoreAt) {
 				s.tryRestore()
 			}
 			if time.Since(s.lastLatencyProbe) >= 45*time.Second {

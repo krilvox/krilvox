@@ -213,9 +213,14 @@ func (s *Supervisor) connectInner(p *profiles.Loaded) error {
 	}
 	if p.WG != nil {
 		s.setBusy("Проверка рукопожатия: " + p.Meta.Name)
-		if err := s.verifyWGHandshake(p, tunnelName); err != nil {
+		ms, err := s.verifyWGHandshakeResult(p, tunnelName)
+		if err != nil {
 			s.rollbackRun(id)
 			return err
+		}
+		if ms > 0 {
+			s.latencies[id] = ms
+			s.log("info", fmt.Sprintf("«%s»: рукопожатие WireGuard установлено за %d мс", p.Meta.Name, ms))
 		}
 	}
 	delete(s.missingTicks, id)
@@ -228,6 +233,12 @@ func (s *Supervisor) connectInner(p *profiles.Loaded) error {
 // подключение запрещается: новый туннель не должен отбирать маршруты
 // у другого и молча менять его план.
 func (s *Supervisor) checkRouteConflicts(p *profiles.Loaded) error {
+	return s.checkRouteConflictsWith(p, nil)
+}
+
+// checkRouteConflictsWith дополнительно учитывает профили extra, которые
+// подключаются одновременно с p (параллельный автозапуск).
+func (s *Supervisor) checkRouteConflictsWith(p *profiles.Loaded, extra []*profiles.Loaded) error {
 	claims := []routing.RouteClaim{{
 		ProfileID: p.Meta.ID, Name: p.Meta.Name, Priority: p.Meta.Priority,
 		Prefixes: s.profilePrefixes(p),
@@ -237,6 +248,15 @@ func (s *Supervisor) checkRouteConflicts(p *profiles.Loaded) error {
 			continue
 		}
 		if _, ok := s.running[other.Meta.ID]; !ok {
+			continue
+		}
+		claims = append(claims, routing.RouteClaim{
+			ProfileID: other.Meta.ID, Name: other.Meta.Name, Priority: other.Meta.Priority,
+			Prefixes: s.profilePrefixes(other),
+		})
+	}
+	for _, other := range extra {
+		if other == nil || other.Meta.ID == p.Meta.ID {
 			continue
 		}
 		claims = append(claims, routing.RouteClaim{
@@ -279,7 +299,6 @@ func (s *Supervisor) waitForInterface(r *Running, timeout time.Duration) (uint32
 			return 0, fmt.Errorf("движок %s остановился, не создав интерфейс %s", r.Engine.Label(), r.Alias)
 		}
 		if snap, err := platform.Snapshot(); err == nil {
-			s.snapshotLoaded = true
 			// Ждём не только адаптер, но и назначенные ему адреса: движок
 			// настраивает интерфейс уже после его появления.
 			if idx, ok := snap.IfIndexByAlias(r.Alias); ok {

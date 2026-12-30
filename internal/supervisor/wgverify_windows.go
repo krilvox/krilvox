@@ -23,16 +23,17 @@ const (
 	wgHandshakeTimeout = 7 * time.Second
 )
 
-// verifyWGHandshake проверяет, что после поднятия интерфейса WireGuard/AWG
-// реально прошло рукопожатие с сервером. Пока рукопожатия нет, туннель
-// неработоспособен, даже если адаптер и маршруты уже созданы.
-func (s *Supervisor) verifyWGHandshake(p *profiles.Loaded, tunnelName string) error {
+// verifyWGHandshakeResult проверяет, что после поднятия интерфейса
+// WireGuard/AWG реально прошло рукопожатие с сервером, и возвращает время до
+// рукопожатия. Не меняет состояние супервизора, поэтому безопасна для
+// параллельного автозапуска.
+func (s *Supervisor) verifyWGHandshakeResult(p *profiles.Loaded, tunnelName string) (int, error) {
 	if p == nil || p.WG == nil {
-		return nil
+		return 0, nil
 	}
 	target, local, ok := wgHandshakeTarget(p.WG)
 	if !ok {
-		return nil
+		return 0, nil
 	}
 	start := time.Now()
 	triggerWGHandshake(target, local)
@@ -47,9 +48,7 @@ func (s *Supervisor) verifyWGHandshake(p *profiles.Loaded, tunnelName string) er
 				if ms < 1 {
 					ms = 1
 				}
-				s.log("info", fmt.Sprintf("«%s»: рукопожатие WireGuard установлено за %d мс", p.Meta.Name, ms))
-				s.latencies[p.Meta.ID] = ms
-				return nil
+				return ms, nil
 			}
 		} else {
 			lastErr = err
@@ -66,10 +65,10 @@ func (s *Supervisor) verifyWGHandshake(p *profiles.Loaded, tunnelName string) er
 		time.Sleep(80 * time.Millisecond)
 	}
 	if lastErr != nil {
-		return fmt.Errorf("сервер WireGuard не ответил на рукопожатие за %d с (проверьте адрес, порт и ключи профиля; UAPI: %v)",
+		return 0, fmt.Errorf("сервер WireGuard не ответил на рукопожатие за %d с (проверьте адрес, порт и ключи профиля; UAPI: %v)",
 			int(wgHandshakeTimeout.Seconds()), lastErr)
 	}
-	return fmt.Errorf("сервер WireGuard не ответил на рукопожатие за %d с (проверьте адрес, порт и ключи профиля)",
+	return 0, fmt.Errorf("сервер WireGuard не ответил на рукопожатие за %d с (проверьте адрес, порт и ключи профиля)",
 		int(wgHandshakeTimeout.Seconds()))
 }
 

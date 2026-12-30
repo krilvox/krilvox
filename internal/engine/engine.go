@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"krilvox/internal/model"
 	"krilvox/internal/store"
@@ -33,6 +34,7 @@ type Manager struct {
 	// XrayDir — необязательный каталог с geoip.dat/geosite.dat (ассеты Xray).
 	XrayDir string
 
+	mu           sync.Mutex
 	svcHostVer   string
 	wintunHandle any
 }
