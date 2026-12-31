@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"net/netip"
 	"os"
+	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -102,9 +104,12 @@ type Supervisor struct {
 	torTunAbort       atomic.Bool
 	torTunStartDone   chan struct{}
 	torTunResults     chan torTunStartResult
-	torRelayOn        atomic.Bool
-	torRelayMu        sync.Mutex
-	torRelayRoutes    map[string]appliedRoute
+
+	loopBeat       atomic.Int64
+	lastHangDump   atomic.Int64
+	torRelayOn     atomic.Bool
+	torRelayMu     sync.Mutex
+	torRelayRoutes map[string]appliedRoute
 
 	lastSnapshot   platform.NetSnapshot
 	snapshotLoaded bool
@@ -496,7 +501,9 @@ func (s *Supervisor) loop() {
 	}
 	ticker := time.NewTicker(700 * time.Millisecond)
 	defer ticker.Stop()
+	go s.watchdog()
 	for {
+		s.loopBeat.Store(time.Now().UnixNano())
 		select {
 		case <-s.stopCh:
 			s.shutdownInternal()
@@ -539,6 +546,59 @@ func (s *Supervisor) loop() {
 				s.probeLatencies()
 			}
 		}
+	}
+}
+
+// watchdog следит за циклом супервизора: если он не сделал ни одной итерации
+// дольше 45 секунд, сохраняет дамп всех горутин Go в файлы hang.txt (в logs,
+// temp и C:\Users\Public\krilvox-hang.txt), чтобы найти место зависания.
+func (s *Supervisor) watchdog() {
+	t := time.NewTicker(10 * time.Second)
+	defer t.Stop()
+	for {
+		select {
+		case <-s.stopCh:
+			return
+		case <-t.C:
+		}
+		beat := s.loopBeat.Load()
+		if beat == 0 {
+			continue
+		}
+		stuck := time.Since(time.Unix(0, beat))
+		if stuck < 45*time.Second {
+			continue
+		}
+		if last := s.lastHangDump.Load(); last != 0 && time.Since(time.Unix(0, last)) < 2*time.Minute {
+			continue
+		}
+		s.lastHangDump.Store(time.Now().UnixNano())
+		s.dumpHang(stuck)
+	}
+}
+
+func (s *Supervisor) dumpHang(stuck time.Duration) {
+	buf := make([]byte, 4<<20)
+	n := runtime.Stack(buf, true)
+	st := s.State()
+	var b strings.Builder
+	fmt.Fprintf(&b, "Krilvox %s hang dump: loop silent for %s, busy=%q, torEnabled=%v\n", model.AppVersion, stuck.Round(time.Second), st.Busy, st.TorEnabled)
+	for _, p := range st.Profiles {
+		if p.Status != model.StatusDisconnected {
+			fmt.Fprintf(&b, "profile %s (%s): status=%s error=%q\n", p.Name, p.ID, p.Status, p.Error)
+		}
+	}
+	b.WriteString("--- logs ---\n")
+	for _, l := range st.Logs {
+		fmt.Fprintf(&b, "%s %s %s\n", l.Time, l.Level, l.Text)
+	}
+	b.WriteString("--- goroutines ---\n")
+	b.Write(buf[:n])
+	data := []byte(b.String())
+	_ = os.WriteFile(filepath.Join(s.paths.LogsDir(), "hang.txt"), data, 0o644)
+	_ = os.WriteFile(filepath.Join(os.TempDir(), "krilvox-hang.txt"), data, 0o644)
+	if pub := os.Getenv("PUBLIC"); pub != "" {
+		_ = os.WriteFile(filepath.Join(pub, "krilvox-hang.txt"), data, 0o644)
 	}
 }
 
