@@ -93,7 +93,11 @@ type Supervisor struct {
 	// Встроенный Tor: поднимается только при VPN с полным покрытием сети.
 	tor            *torproxy.Manager
 	torLastTry     time.Time
+	torTunLastTry  time.Time
 	torReadyLogged bool
+	torTun         *torTunState
+	torRelayMu     sync.Mutex
+	torRelayRoutes map[string]appliedRoute
 
 	lastSnapshot   platform.NetSnapshot
 	snapshotLoaded bool
@@ -751,6 +755,7 @@ func (s *Supervisor) refreshView() {
 	s.state.TorAddr = torAddr
 	s.state.TorError = torErr
 	s.state.TorCircuits = s.torCircuitViews()
+	s.state.TorTransparent = s.torTun != nil
 	s.state.Admin = s.lastSnapshot.Admin
 	s.state.Supported = platform.IsSupported()
 	s.state.Engines = s.engineViews()

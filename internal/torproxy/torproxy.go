@@ -52,6 +52,8 @@ type Manager struct {
 	ready  bool
 	errMsg string
 
+	relayRoute func(ip string) error
+
 	logMu sync.Mutex
 	log   *os.File
 }
@@ -75,6 +77,22 @@ type AppPaths interface {
 }
 
 func New(paths AppPaths) *Manager { return &Manager{paths: paths} }
+
+// SetRelayRoute задаёт колбэк, который обязан направить трафик к IP-адресу
+// relay (guard или directory authority) через VPN-интерфейс. Он вызывается до
+// каждого подключения Tor, чтобы цепочки не зациклились при прозрачном
+// маршруте всего трафика через Tor.
+func (m *Manager) SetRelayRoute(fn func(ip string) error) {
+	m.mu.Lock()
+	m.relayRoute = fn
+	m.mu.Unlock()
+}
+
+func (m *Manager) getRelayRoute() func(string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.relayRoute
+}
 
 // ListenAddr возвращает локальный SOCKS5-адрес Tor.
 func (m *Manager) ListenAddr() string {
@@ -136,7 +154,7 @@ func (m *Manager) Start() error {
 	}
 	_ = os.MkdirAll(m.paths.LogsDir(), 0o755)
 	m.setupLogger(filepath.Join(m.paths.LogsDir(), "tor.log"))
-	r := &torRun{cancel: make(chan struct{}), done: make(chan struct{}), listener: ln, stateDir: stateDir}
+	r := &torRun{cancel: make(chan struct{}), done: make(chan struct{}), listener: ln, stateDir: stateDir, relayRoute: m.getRelayRoute()}
 	m.run = r
 	m.addr = addr
 	m.ready = false
@@ -222,9 +240,10 @@ func (m *Manager) setupLogger(path string) {
 }
 
 type torRun struct {
-	cancel   chan struct{}
-	done     chan struct{}
-	stateDir string
+	cancel     chan struct{}
+	done       chan struct{}
+	stateDir   string
+	relayRoute func(ip string) error
 
 	mu       sync.Mutex
 	listener net.Listener
@@ -270,13 +289,13 @@ func (r *torRun) main(m *Manager) {
 	defer close(r.done)
 	defer r.closeResources()
 	cache := &directory.Cache{Dir: r.stateDir}
-	b := &builder{guards: pathselect.Guards{Dir: r.stateDir}}
+	b := &builder{guards: pathselect.Guards{Dir: r.stateDir}, relayRoute: r.relayRoute}
 	b.guards.Dir = r.stateDir
 	r.mu.Lock()
 	r.builder = b
 	r.mu.Unlock()
 	b.links.OnSilent = func(relay link.Relay, opened time.Time) { b.guards.Silent(relay.Identity, relay.Addr, opened) }
-	consensus, err := loadConsensus(cache, r.cancel)
+	consensus, err := loadConsensus(cache, r.cancel, r.relayRoute)
 	if err != nil {
 		if r.stopped() {
 			return
@@ -353,7 +372,7 @@ func (r *torRun) refreshLoop(m *Manager, cache *directory.Cache, b *builder) {
 			return
 		case <-ticker.C:
 		}
-		if c, err := loadConsensus(cache, r.cancel); err == nil {
+		if c, err := loadConsensus(cache, r.cancel, r.relayRoute); err == nil {
 			b.setConsensus(c)
 		} else if !r.stopped() {
 			slog.Warn("не удалось обновить консенсус Tor", "err", err)
@@ -363,10 +382,11 @@ func (r *torRun) refreshLoop(m *Manager, cache *directory.Cache, b *builder) {
 
 // builder строит цепочки для пула SOCKS5.
 type builder struct {
-	mu        sync.RWMutex
-	consensus *directory.Consensus
-	guards    pathselect.Guards
-	links     link.Links
+	mu         sync.RWMutex
+	consensus  *directory.Consensus
+	guards     pathselect.Guards
+	links      link.Links
+	relayRoute func(ip string) error
 
 	cmu    sync.Mutex
 	nextID int
@@ -455,6 +475,11 @@ func (b *builder) BuildExit(port uint16) (*circuit.Circuit, io.Closer, func(uint
 
 func (b *builder) connect(guard *pathselect.FirstHop) (*circuit.Circuit, *link.Share, error) {
 	began := time.Now()
+	if b.relayRoute != nil {
+		if err := b.relayRoute(guard.Addr.Addr().String()); err != nil {
+			return nil, nil, fmt.Errorf("маршрут к guard %s через VPN: %w", guard.Addr.Addr(), err)
+		}
+	}
 	share, err := b.links.Get(link.Relay{
 		Addr:      guard.Addr.String(),
 		Identity:  guard.Identity,
@@ -526,7 +551,7 @@ func (f closerFunc) Close() error { return f() }
 
 // loadConsensus возвращает проверенный свежий консенсус из кэша или загружает
 // его с директорий Tor.
-func loadConsensus(cache *directory.Cache, cancel <-chan struct{}) (*directory.Consensus, error) {
+func loadConsensus(cache *directory.Cache, cancel <-chan struct{}, relayRoute func(string) error) (*directory.Consensus, error) {
 	text, _ := cache.LoadConsensus()
 	certs, _ := cache.LoadKeyCerts()
 	if consensus, err := checkConsensus(text, certs); err == nil {
@@ -541,6 +566,11 @@ func loadConsensus(cache *directory.Cache, cancel <-chan struct{}) (*directory.C
 	default:
 	}
 	authority := directory.DirAuthorities[rand.N(len(directory.DirAuthorities))]
+	if relayRoute != nil {
+		if err := relayRoute(authority.Address); err != nil {
+			return nil, fmt.Errorf("маршрут к directory authority %s через VPN: %w", authority.Address, err)
+		}
+	}
 	circ, l, err := directory.BootstrapCircuit(&authority, false, nil)
 	if err != nil {
 		return nil, err

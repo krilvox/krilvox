@@ -377,6 +377,9 @@ func (s *Supervisor) allocateXraySlot() (int, error) {
 			used[r.Slot] = true
 		}
 	}
+	if s.torTun != nil && s.torTun.slot > 0 {
+		used[s.torTun.slot] = true
+	}
 	for slot := 1; slot <= 60; slot++ {
 		if !used[slot] {
 			return slot, nil

@@ -2,7 +2,7 @@
 !include "MUI2.nsh"
 
 !ifndef VERSION
-  !define VERSION "0.6.4"
+  !define VERSION "0.7.0"
 !endif
 
 !define APPNAME "Krilvox"
