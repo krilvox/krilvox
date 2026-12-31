@@ -1,4 +1,4 @@
-// Package torproxy — встроенный Tor-клиент на чистом Go (github.com/cvsouth/tor-go).
+// Package torproxy — встроенный Tor-клиент (github.com/cvsouth/tor-go).
 // Поднимает локальный SOCKS5-прокси внутри Krilvox без внешних tor.exe.
 // Запускается только по запросу пользователя и только при VPN с полным
 // покрытием сети: трафик Tor идёт через VPN-интерфейс по таблице маршрутов.
@@ -28,7 +28,7 @@ import (
 )
 
 const (
-	// LibraryVersion — версия встроенной Go-библиотеки Tor.
+	// LibraryVersion — версия встроенной библиотеки Tor.
 	LibraryVersion = "v0.1.185"
 	// DefaultPort — базовый порт локального SOCKS5-прокси Tor. Стандартный
 	// 9050 часто занят другим Tor-клиентом, поэтому используется отдельный

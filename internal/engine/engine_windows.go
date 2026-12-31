@@ -165,7 +165,7 @@ func (m *Manager) cleanupServiceDirs(root, current string) {
 	}
 }
 
-// StartTunnel запускает AmneziaWG/WireGuard как службу SCM (встроенный Go-движок)
+// StartTunnel запускает AmneziaWG/WireGuard как службу SCM (встроенный движок)
 // или Xray как дочерний процесс.
 func (m *Manager) StartTunnel(kind model.EngineKind, tunnelName, configPath string) (*Handle, error) {
 	if kind == model.EngineXray {

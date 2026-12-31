@@ -173,7 +173,7 @@ func main() {
 		}
 	}
 	if hasArg(args, "--version") || hasArg(args, "-V") {
-		fmt.Println("Krilvox " + model.AppVersion + " (Go, Wails v3)")
+		fmt.Println("Krilvox " + model.AppVersion)
 		return
 	}
 	if hasArg(args, "--selftest") {

@@ -1,4 +1,4 @@
-// Package xraycore встраивает Xray-core как Go-модуль: полноценный Xray
+// Package xraycore встраивает Xray-core в приложение: полноценный Xray
 // запускается в процессе Krilvox, без внешнего xray.exe.
 package xraycore
 

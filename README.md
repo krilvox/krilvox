@@ -10,16 +10,16 @@
 
 A single Windows 10/11 desktop client that runs **WireGuard**, **AmneziaWG 3.1** and **Xray** from one exe. Multiple tunnels work at the same time: one coordinator manages routes, metrics, DNS and the kill switch so the engines never fight each other.
 
-Backend in **Go**, interface in **Wails v3** (HTML/CSS/JS in WebView2). WireGuard and AmneziaWG run on the built-in Go engine `amneziawg-go` — no `tunnel.dll` and no external WireGuard services. Xray runs as a child process with a TUN inbound and a local SOCKS5.
+WireGuard and AmneziaWG run on the built-in engine — no `tunnel.dll` and no external WireGuard services. Xray runs with a TUN inbound and a local SOCKS5.
 
 ## Features
 
-- **Three engines in one window.** WireGuard and AmneziaWG 3.1 run on the built-in Go engine (`amneziawg-go/v3`) inside a Windows service named `kr-…` (Wintun adapter with the same name); Xray is an external `xray.exe` with a TUN inbound (Wintun) and a local SOCKS5 on `127.0.0.1:<port>`.
+- **Three engines in one window.** WireGuard and AmneziaWG 3.1 run inside a Windows service named `kr-…` (Wintun adapter with the same name); Xray works with a TUN inbound (Wintun) and a local SOCKS5 on `127.0.0.1:<port>`.
 - **Routes and conflicts.** A tunnel whose route prefix is already claimed by a running tunnel fails to connect with a clear error; the running tunnel and its routes are left untouched (no silent override by priority).
 - **Host-mask split tunneling.** A profile can carry `Host masks` such as `*.example.com, example.org`: their addresses are resolved via DNS and only those IPs are routed through the tunnel (plus an explicit route override if set). Addresses are refreshed every 30 s; updates that conflict with another tunnel are rejected with a warning.
 - **Interface languages and themes.** Russian and English UI, light and dark themes, five accent colors (red, blue, green, purple, orange); language and appearance are stored in `settings.json` and applied live. Emoji picker in the profile editor and emoji fallback fonts across the UI.
 - **Full-device coverage**, including WSL2 in NAT mode (WSL uses the host default route and DNS); WSL status is shown in «Kill Switch & WSL».
-- **Built-in Tor (pure Go).** The Tor client is built into `Krilvox.exe` as a Go module (`tor-go`) — no external `tor.exe`. The Tor card with its toggle appears only while a full-device VPN (`0.0.0.0/0`) is active, not for split tunnels that cover separate subnets: with Tor enabled and a full-tunnel VPN connected, a local SOCKS5 proxy starts on `127.0.0.1:19050` (or the next free port). Tor traffic goes only through the VPN, and the proxy stops as soon as Tor is turned off or the VPN disconnects. All device traffic is transparently routed VPN → Tor (TUN interface); no proxy setup in apps is needed, and the local SOCKS5 remains available. The card lists the built circuits (guard → middle → exit) and has a "Refresh circuits" button.
+- **Built-in Tor.** The Tor client is built into `Krilvox.exe` — no external `tor.exe`. The Tor card with its toggle appears only while a full-device VPN (`0.0.0.0/0`) is active, not for split tunnels that cover separate subnets: with Tor enabled and a full-tunnel VPN connected, a local SOCKS5 proxy starts on `127.0.0.1:19050` (or the next free port). Tor traffic goes only through the VPN, and the proxy stops as soon as Tor is turned off or the VPN disconnects. All device traffic is transparently routed VPN → Tor (TUN interface); no proxy setup in apps is needed, and the local SOCKS5 remains available. The card lists the built circuits (guard → middle → exit) and has a "Refresh circuits" button.
 - **Import WireGuard and AmneziaWG** (`.conf`), Xray JSON and share links (`vless://`, `vmess://`, `trojan://`, `ss://`); paste text in the editor.
 - **Xray subscriptions** (Happ / v2rayN / Clash): base64 link list, plain link list, Xray JSON (single config, config array, multiple proxy outbounds in one config — Happ/Incy), Clash/Mihomo YAML (`proxies:`), base64 JSON/YAML, local file. Auto-update on start and every 6 hours, manual refresh, picking and connecting a server inside a subscription. On refresh, IDs, priorities and route/DNS overrides are preserved; removed servers are deleted; a changed connected server is disconnected. Subscription requests use Happ client headers (`User-Agent`, `x-hwid`, `x-device-os`, `x-ver-os`, `x-device-model`, `x-ver-core`), so panels that only serve Happ clients work; `x-hwid` is stable and stored in `state\hwid.txt`. If a panel returns a stub («Приложение не поддерживается», «Ссылка недействительна», «Максимальное кол-во устройств»), the message is shown in the subscription instead of fake servers. A Happ/Incy JSON array (one config per server) is stored as-is — with balancers, fallback and routing rules.
 - **AmneziaWG 3.1**: `S3/S4`, `HeaderProtectionKey`, `PacketProtectionKey`, `ContentPaddingAddition`, `RekeyAfterTime`, `RekeyTimeout`, `RejectAfterTime`, `KeepaliveTimeout`, `MaxHandshakeAttempts`, `RandomTrailers`, `DisableCookies`, `I1–I5`.
@@ -53,7 +53,7 @@ Backend in **Go**, interface in **Wails v3** (HTML/CSS/JS in WebView2). WireGuar
 ## How it works
 
 ```
-main.go                    entry point: Wails v3, KVService, --tunnel-service mode
+main.go                    entry point: KVService, --tunnel-service mode
 service_windows.go         SCM service mode dispatcher
 internal/awgtunnel/        port of the AmneziaWG service (amneziawg-windows, MIT): Wintun, UAPI, config
 internal/engine/           start/stop tunnels: SCM service (AWG/WG), Xray process, service exe + wintun.dll copy
@@ -74,7 +74,7 @@ frontend/                  interface (HTML/CSS/JS, embedded into the exe; i18n.j
 
 - On connect, Krilvox writes a runtime config with `Table = off` and registers an SCM service named after the tunnel (`kr-<id>-<slug>`, allowed characters `a-z0-9-`).
 - The service is started from the same `Krilvox.exe` with `--tunnel-service <config> <name> <log>`. A copy of the exe and `wintun.dll` lives in `%ProgramData%\Krilvox\service\<hash>\` — a separate folder per build, so a running service never blocks file updates; old folders are cleaned automatically.
-- `amneziawg-go` creates the Wintun adapter, assigns addresses and MTU; the supervisor applies routes, metrics and DNS from the unified plan.
+- The engine creates the Wintun adapter, assigns addresses and MTU; the supervisor applies routes, metrics and DNS from the unified plan.
 - Service log: `%ProgramData%\Krilvox\logs\tunnel-<name>.log`.
 
 ### Xray tunnels

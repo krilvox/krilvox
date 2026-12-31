@@ -1,5 +1,5 @@
-// Package engine управляет туннелями: встроенный Go-движок AmneziaWG/WireGuard
-// (amneziawg-go) как служба Windows и встроенный Xray-core как Go-модуль.
+// Package engine управляет туннелями: встроенный движок AmneziaWG/WireGuard
+// как служба Windows и встроенный Xray-core.
 package engine
 
 import (
@@ -162,7 +162,7 @@ func (m *Manager) EngineViews() []model.EngineView {
 		{
 			Component: "awg", Title: "AmneziaWG",
 			Ready: true, Version: BundledAWGVersion, Managed: false,
-			Note: "Go-движок AmneziaWG 3.1 (amneziawg-go): внешние tunnel.dll и службы не нужны.",
+			Note: "AmneziaWG 3.1: внешние tunnel.dll и службы не нужны.",
 		},
 		{
 			Component: "wg", Title: "WireGuard",
@@ -177,7 +177,7 @@ func (m *Manager) EngineViews() []model.EngineView {
 	views = append(views, model.EngineView{
 		Component: "tor", Title: "Tor", Ready: true, Version: torproxy.LibraryVersion,
 		Managed: false,
-		Note:    "Tor-клиент на Go: локальный SOCKS5 127.0.0.1:19050 (или следующий свободный порт) включается по кнопке при VPN с полным покрытием сети и работает только через VPN.",
+		Note:    "Локальный SOCKS5 127.0.0.1:19050 (или следующий свободный порт) включается по кнопке при VPN с полным покрытием сети и работает только через VPN.",
 	})
 	return views
 }
