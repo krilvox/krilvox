@@ -307,9 +307,10 @@ export const I18N = {
     "dialog.filtersAll": "Все файлы",
 
     "backend.platformWindowsOnly": "Сетевые функции доступны только в Windows 10/11. Здесь работает только просмотр и редактирование профилей.",
-    "backend.engineAwgNote": "Встроенный Go-движок AmneziaWG 3.1 (amneziawg-go): внешние tunnel.dll и службы не нужны.",
-    "backend.engineWgNote": "Конфигурации WireGuard запускаются тем же встроенным движком (совместимый протокол).",
-    "backend.engineXrayReady": "Xray-core встроен в Krilvox как Go-модуль: внешний xray.exe не нужен, TUN (Wintun) и локальный SOCKS5 на 127.0.0.1.",
+    "backend.engineAwgNote": "Go-движок AmneziaWG 3.1 (amneziawg-go): внешние tunnel.dll и службы не нужны.",
+    "backend.engineWgNote": "Конфигурации WireGuard запускаются тем же движком (совместимый протокол).",
+    "backend.engineXrayReady": "Xray-core: внешний xray.exe не нужен, TUN (Wintun) и локальный SOCKS5 на 127.0.0.1.",
+    "backend.engineTorNote": "Tor-клиент на Go: локальный SOCKS5 127.0.0.1:19050 (или следующий свободный порт) включается по кнопке при VPN с полным покрытием сети и работает только через VPN.",
     "backend.engineXrayMissing": "Не найден. Нужны xray.exe + wintun.dll в engines\\xray (подписки работают только с ним).",
   },
 
@@ -615,9 +616,10 @@ export const I18N = {
     "dialog.filtersAll": "All files",
 
     "backend.platformWindowsOnly": "Network features are available on Windows 10/11 only. Here you can only view and edit profiles.",
-    "backend.engineAwgNote": "Built-in Go AmneziaWG 3.1 engine (amneziawg-go): no external tunnel.dll or services needed.",
-    "backend.engineWgNote": "WireGuard configurations run on the same built-in engine (compatible protocol).",
-    "backend.engineXrayReady": "Xray-core is built into Krilvox as a Go module: no external xray.exe needed, with Wintun TUN and a local SOCKS5 on 127.0.0.1.",
+    "backend.engineAwgNote": "Go AmneziaWG 3.1 engine (amneziawg-go): no external tunnel.dll or services needed.",
+    "backend.engineWgNote": "WireGuard configurations run on the same engine (compatible protocol).",
+    "backend.engineXrayReady": "Xray-core: no external xray.exe needed, with Wintun TUN and a local SOCKS5 on 127.0.0.1.",
+    "backend.engineTorNote": "Go Tor client: local SOCKS5 127.0.0.1:19050 (or the next free port) starts with the switch while a full-tunnel VPN is active and works only through the VPN.",
     "backend.engineXrayMissing": "Not found. xray.exe + wintun.dll are required in engines\\xray (subscriptions need it).",
   },
 };
@@ -625,8 +627,9 @@ export const I18N = {
 // Перевод статических сообщений бэкенда (он формирует их по-русски).
 export const BACKEND_MAP = {
   "Сетевые функции доступны только в Windows 10/11. Здесь работает только просмотр и редактирование профилей.": "backend.platformWindowsOnly",
-  "Встроенный Go-движок AmneziaWG 3.1 (amneziawg-go): внешние tunnel.dll и службы не нужны.": "backend.engineAwgNote",
-  "Конфигурации WireGuard запускаются тем же встроенным движком (совместимый протокол).": "backend.engineWgNote",
-  "Xray-core встроен в Krilvox как Go-модуль: внешний xray.exe не нужен, TUN (Wintun) и локальный SOCKS5 на 127.0.0.1.": "backend.engineXrayReady",
+  "Go-движок AmneziaWG 3.1 (amneziawg-go): внешние tunnel.dll и службы не нужны.": "backend.engineAwgNote",
+  "Конфигурации WireGuard запускаются тем же движком (совместимый протокол).": "backend.engineWgNote",
+  "Xray-core: внешний xray.exe не нужен, TUN (Wintun) и локальный SOCKS5 на 127.0.0.1.": "backend.engineXrayReady",
+  "Tor-клиент на Go: локальный SOCKS5 127.0.0.1:19050 (или следующий свободный порт) включается по кнопке при VPN с полным покрытием сети и работает только через VPN.": "backend.engineTorNote",
   "Не найден. Нужны xray.exe + wintun.dll в engines\\xray (подписки работают только с ним).": "backend.engineXrayMissing",
 };

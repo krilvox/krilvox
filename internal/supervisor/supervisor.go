@@ -330,8 +330,8 @@ func (s *Supervisor) StartBackground() {
 			s.log("warn", "автозапуск: "+err.Error())
 		}
 	}
-	s.log("info", fmt.Sprintf("Krilvox %s запущен (Go): профилей — %d, движок AWG/WG — встроен, Xray — %s", model.AppVersion,
-		len(s.profiles), s.xrayStatus()))
+	s.log("info", fmt.Sprintf("Krilvox %s запущен (Go): профилей — %d, движок AWG/WG — amneziawg-go, Xray — go-модуль", model.AppVersion,
+		len(s.profiles)))
 	s.refreshView()
 	s.refreshStaleSubscriptions()
 	s.checkAppUpdate(true)
@@ -423,7 +423,7 @@ func ptrKillState(active bool, st *platform.KillSwitchState) *platform.KillSwitc
 }
 
 func (s *Supervisor) xrayStatus() string {
-	return "встроен"
+	return "go-модуль"
 }
 
 // Shutdown останавливает все туннели и восстанавливает сеть.

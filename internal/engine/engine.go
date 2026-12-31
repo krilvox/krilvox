@@ -161,24 +161,23 @@ func (m *Manager) EngineViews() []model.EngineView {
 	views := []model.EngineView{
 		{
 			Component: "awg", Title: "AmneziaWG",
-			Ready: true, Version: BundledAWGVersion, Path: "встроен в Krilvox", Managed: false,
-			Note: "Встроенный Go-движок AmneziaWG 3.1 (amneziawg-go): внешние tunnel.dll и службы не нужны.",
+			Ready: true, Version: BundledAWGVersion, Managed: false,
+			Note: "Go-движок AmneziaWG 3.1 (amneziawg-go): внешние tunnel.dll и службы не нужны.",
 		},
 		{
 			Component: "wg", Title: "WireGuard",
-			Ready: true, Version: BundledAWGVersion, Path: "встроен в Krilvox", Managed: false,
-			Note: "Конфигурации WireGuard запускаются тем же встроенным движком (совместимый протокол).",
+			Ready: true, Version: BundledAWGVersion, Managed: false,
+			Note: "Конфигурации WireGuard запускаются тем же движком (совместимый протокол).",
 		},
 		{
-			Component: "xray", Title: "Xray", Ready: true, Version: xraycore.Version(),
-			Path: "встроен в Krilvox", Managed: false,
-			Note: "Xray-core встроен в Krilvox как Go-модуль: внешний xray.exe не нужен, TUN (Wintun) и локальный SOCKS5 на 127.0.0.1.",
+			Component: "xray", Title: "Xray", Ready: true, Version: xraycore.Version(), Managed: false,
+			Note: "Xray-core: внешний xray.exe не нужен, TUN (Wintun) и локальный SOCKS5 на 127.0.0.1.",
 		},
 	}
 	views = append(views, model.EngineView{
 		Component: "tor", Title: "Tor", Ready: true, Version: torproxy.LibraryVersion,
-		Path: "встроен в Krilvox (Go)", Managed: false,
-		Note: "Tor-клиент на чистом Go встроен в Krilvox как Go-модуль: локальный SOCKS5 127.0.0.1:19050 (или следующий свободный порт) включается по кнопке при VPN с полным покрытием сети и работает только через VPN.",
+		Managed: false,
+		Note:    "Tor-клиент на Go: локальный SOCKS5 127.0.0.1:19050 (или следующий свободный порт) включается по кнопке при VPN с полным покрытием сети и работает только через VPN.",
 	})
 	return views
 }
