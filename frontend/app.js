@@ -653,16 +653,34 @@ function heroCard(p) {
 }
 
 function torCard() {
-  if (!state.torActive && !state.torError) return "";
-  const status = state.torActive
-    ? `<span class="tor-status on"><i class="live-dot on"></i>${esc(t("tor.active"))}</span>`
-    : `<span class="tor-status">${esc(t("tor.error"))}</span>`;
-  const body = state.torActive
-    ? `<div class="tor-row"><span>${esc(t("tor.socks"))}</span><b class="mono">${esc(state.torAddr || "127.0.0.1:19050")}</b></div>
-       <div class="hint">${esc(t("tor.hint", { addr: state.torAddr || "127.0.0.1:19050" }))}</div>`
-    : `<div class="hint err">${esc(locBackend(state.torError))}</div>`;
+  const enabled = !!state.torEnabled;
+  const active = !!state.torActive;
+  const ready = !!state.torReady;
+  const addr = state.torAddr || "127.0.0.1:19050";
+  let status, body;
+  if (!enabled) {
+    status = `<span class="tor-status">${esc(t("tor.off"))}</span>`;
+    body = `<div class="hint">${esc(t("tor.offHint"))}</div>`;
+  } else if (!active && state.torError) {
+    status = `<span class="tor-status err">${esc(t("tor.error"))}</span>`;
+    body = `<div class="hint err">${esc(locBackend(state.torError))}</div>`;
+  } else if (!active) {
+    status = `<span class="tor-status">${esc(t("tor.waitVpn"))}</span>`;
+    body = `<div class="hint">${esc(t("tor.waitVpnHint"))}</div>`;
+  } else if (!ready) {
+    status = `<span class="tor-status"><i class="live-dot on"></i>${esc(t("tor.starting"))}</span>`;
+    body = `<div class="hint">${esc(t("tor.startingHint"))}</div>`;
+  } else {
+    status = `<span class="tor-status on"><i class="live-dot on"></i>${esc(t("tor.active"))}</span>`;
+    body = `<div class="tor-row"><span>${esc(t("tor.socks"))}</span><b class="mono">${esc(addr)}</b></div>
+      <div class="hint">${esc(t("tor.hint", { addr }))}</div>`;
+  }
   return `<section class="card tor-card">
-    <div class="tor-head"><span class="eyebrow">${esc(t("tor.title"))}</span>${status}</div>
+    <div class="tor-head">
+      <span class="eyebrow">${esc(t("tor.title"))}</span>
+      ${status}
+      <button class="tor-toggle ${enabled ? "on" : ""}" data-action="toggle-tor" role="switch" aria-checked="${enabled ? "true" : "false"}" title="${esc(t(enabled ? "tor.toggleOff" : "tor.toggleOn"))}" aria-label="${esc(t(enabled ? "tor.toggleOff" : "tor.toggleOn"))}"><span class="tor-knob"></span></button>
+    </div>
     <div class="tor-body">${body}</div>
   </section>`;
 }
@@ -1032,7 +1050,8 @@ function detailsSignature(p) {
     warnings: p.warnings, details: p.details, hostMasks: p.hostMasks, effectiveRoutes: p.effectiveRoutes,
     endpoints: p.endpoints, socksPort: p.socksPort, tunnelName: p.tunnelName, awgVersionHint: p.awgVersionHint,
     latencyMs: p.latencyMs || 0,
-    torActive: !!state.torActive, torAddr: state.torAddr || "", torError: state.torError || "",
+    torEnabled: !!state.torEnabled, torActive: !!state.torActive, torReady: !!state.torReady,
+    torAddr: state.torAddr || "", torError: state.torError || "",
     theme: prefs.theme, lang: uiLang,
   });
 }
@@ -1872,6 +1891,9 @@ async function doAction(action, value, el) {
       }
       break;
     }
+    case "toggle-tor":
+      call("SetTorEnabled", !state.torEnabled);
+      break;
     case "open-speedtest":
       openModal({ type: "speedtest" });
       break;

@@ -1,26 +1,34 @@
-// Package torproxy запускает встроенный Tor и поднимает локальный SOCKS5-прокси.
-// Tor стартует только при активном VPN с полным покрытием сети; весь его
-// трафик идёт через VPN-интерфейс, а физические адаптеры блокируются
-// правилами Windows Firewall для tor.exe.
+// Package torproxy — встроенный Tor-клиент на чистом Go (github.com/cvsouth/tor-go).
+// Поднимает локальный SOCKS5-прокси внутри Krilvox без внешних tor.exe.
+// Запускается только по запросу пользователя и только при VPN с полным
+// покрытием сети: трафик Tor идёт через VPN-интерфейс по таблице маршрутов.
 package torproxy
 
 import (
+	"errors"
 	"fmt"
+	"io"
+	"log/slog"
+	"math/rand/v2"
 	"net"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"time"
 
-	"krilvox/internal/store"
+	"github.com/cvsouth/tor-go/circpool"
+	"github.com/cvsouth/tor-go/circuit"
+	"github.com/cvsouth/tor-go/descriptor"
+	"github.com/cvsouth/tor-go/directory"
+	"github.com/cvsouth/tor-go/link"
+	"github.com/cvsouth/tor-go/pathselect"
+	"github.com/cvsouth/tor-go/socks"
 )
 
 const (
-	// BundleVersion — версия Tor Expert Bundle, встроенного в релизную сборку.
-	BundleVersion = "16.0"
+	// LibraryVersion — версия встроенной Go-библиотеки Tor.
+	LibraryVersion = "v0.1.185"
 	// DefaultPort — базовый порт локального SOCKS5-прокси Tor. Стандартный
 	// 9050 часто занят другим Tor-клиентом, поэтому используется отдельный
 	// диапазон; если порт занят, берётся следующий свободный.
@@ -30,6 +38,30 @@ const (
 	// ListenAddr — адрес SOCKS5 по умолчанию.
 	ListenAddr = "127.0.0.1:19050"
 )
+
+// Manager управляет встроенным Tor-клиентом.
+type Manager struct {
+	paths AppPaths
+	// Addr — локальный SOCKS5-адрес; пусто — автоподбор из диапазона.
+	Addr string
+
+	mu     sync.Mutex
+	run    *torRun
+	addr   string
+	ready  bool
+	errMsg string
+
+	logMu sync.Mutex
+	log   *os.File
+}
+
+// AppPaths — минимальный набор путей, нужный Tor (журнал, состояние).
+type AppPaths interface {
+	StateDir() string
+	LogsDir() string
+}
+
+func New(paths AppPaths) *Manager { return &Manager{paths: paths} }
 
 // ListenAddr возвращает локальный SOCKS5-адрес Tor.
 func (m *Manager) ListenAddr() string {
@@ -62,157 +94,55 @@ func (m *Manager) resolveAddr() (string, error) {
 	return "", fmt.Errorf("нет свободного порта для Tor (%d–%d)", DefaultPort, DefaultPort+PortRange-1)
 }
 
-// Manager управляет единственным процессом Tor.
-type Manager struct {
-	paths store.AppPaths
-	// Addr — локальный SOCKS5-адрес; пусто — ListenAddr.
-	Addr string
-
-	mu     sync.Mutex
-	proc   *process
-	addr   string
-	errMsg string
-}
-
-func New(paths store.AppPaths) *Manager { return &Manager{paths: paths} }
-
-// BinaryName возвращает имя исполняемого файла Tor для текущей ОС.
-func BinaryName() string {
-	if runtime.GOOS == "windows" {
-		return "tor.exe"
-	}
-	return "tor"
-}
-
-// FindBinary ищет tor.exe в каталогах движка (встроенный извлекается туда при
-// старте приложения).
-func FindBinary(paths store.AppPaths) string {
-	for _, dir := range paths.EngineSearchDirs("tor") {
-		if strings.HasPrefix(dir, `\\`) {
-			continue
-		}
-		p := filepath.Join(dir, BinaryName())
-		if st, err := os.Stat(p); err == nil && !st.IsDir() {
-			return p
-		}
-	}
-	return ""
-}
-
-func fileExists(p string) bool {
-	st, err := os.Stat(p)
-	return err == nil && !st.IsDir()
-}
-
-// Start запускает Tor с локальным SOCKS5 на ListenAddr. Если Tor уже запущен,
-// повторный вызов ничего не делает.
+// Start запускает встроенный Tor: открывает SOCKS5-порт и в фоне загружает
+// консенсус и строит цепочки. Повторный вызов при уже запущенном Tor ничего
+// не делает.
 func (m *Manager) Start() error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.proc != nil && m.proc.alive() {
+	if m.run != nil {
 		return nil
-	}
-	if m.proc != nil {
-		m.proc.terminate()
-		m.proc = nil
-	}
-	m.addr = ""
-	bin := FindBinary(m.paths)
-	if bin == "" {
-		err := fmt.Errorf("встроенный %s не найден", BinaryName())
-		m.errMsg = err.Error()
-		return err
 	}
 	addr, err := m.resolveAddr()
 	if err != nil {
 		m.errMsg = err.Error()
 		return err
 	}
-	dataDir := filepath.Join(m.paths.StateDir(), "tor")
-	if err := os.MkdirAll(dataDir, 0o700); err != nil {
-		err = fmt.Errorf("каталог данных Tor: %w", err)
-		m.errMsg = err.Error()
-		return err
-	}
-	if err := os.MkdirAll(m.paths.LogsDir(), 0o755); err != nil {
-		err = fmt.Errorf("каталог журналов: %w", err)
-		m.errMsg = err.Error()
-		return err
-	}
-	logPath := filepath.Join(m.paths.LogsDir(), "tor.log")
-	logFile, err := os.OpenFile(logPath, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o644)
+	ln, err := net.Listen("tcp", addr)
 	if err != nil {
-		err = fmt.Errorf("журнал Tor: %w", err)
+		err = fmt.Errorf("адрес %s занят: %w", addr, err)
 		m.errMsg = err.Error()
 		return err
 	}
-	cmd := exec.Command(bin, buildArgs(bin, dataDir, addr)...)
-	cmd.Dir = dataDir
-	cmd.Stdout = logFile
-	cmd.Stderr = logFile
-	applyProcAttrs(cmd)
-	if err := cmd.Start(); err != nil {
-		_ = logFile.Close()
-		err = fmt.Errorf("запуск Tor: %w", err)
+	stateDir := filepath.Join(m.paths.StateDir(), "tor-go")
+	if err := os.MkdirAll(stateDir, 0o700); err != nil {
+		_ = ln.Close()
+		err = fmt.Errorf("каталог состояния Tor: %w", err)
 		m.errMsg = err.Error()
 		return err
 	}
-	proc := newProcess(cmd, logFile)
-	m.proc = proc
+	_ = os.MkdirAll(m.paths.LogsDir(), 0o755)
+	m.setupLogger(filepath.Join(m.paths.LogsDir(), "tor.log"))
+	r := &torRun{cancel: make(chan struct{}), done: make(chan struct{}), listener: ln, stateDir: stateDir}
+	m.run = r
 	m.addr = addr
+	m.ready = false
 	m.errMsg = ""
-	go func() {
-		waitErr := cmd.Wait()
-		proc.markDone(waitErr)
-		_ = logFile.Close()
-		m.mu.Lock()
-		if m.proc == proc {
-			m.proc = nil
-			m.addr = ""
-			if waitErr != nil {
-				m.errMsg = "Tor остановился" + tail(logPath)
-			}
-		}
-		m.mu.Unlock()
-	}()
-	// Tor открывает SOCKS-порт сразу после старта, ещё до построения цепочек.
-	deadline := time.Now().Add(12 * time.Second)
-	for {
-		if !proc.alive() {
-			m.proc = nil
-			m.addr = ""
-			err := fmt.Errorf("Tor не запустился%s", tail(logPath))
-			m.errMsg = err.Error()
-			return err
-		}
-		conn, derr := net.DialTimeout("tcp", addr, 300*time.Millisecond)
-		if derr == nil {
-			_ = conn.Close()
-			return nil
-		}
-		if time.Now().After(deadline) {
-			proc.terminate()
-			m.proc = nil
-			m.addr = ""
-			err := fmt.Errorf("Tor не открыл SOCKS5 на %s", addr)
-			m.errMsg = err.Error()
-			return err
-		}
-		time.Sleep(150 * time.Millisecond)
-	}
+	go r.main(m)
+	return nil
 }
 
-// Stop останавливает Tor и очищает состояние.
+// Stop останавливает встроенный Tor и освобождает SOCKS5-порт.
 func (m *Manager) Stop() {
 	m.mu.Lock()
-	proc := m.proc
-	m.proc = nil
+	r := m.run
+	m.run = nil
 	m.addr = ""
+	m.ready = false
 	m.errMsg = ""
 	m.mu.Unlock()
-	if proc != nil {
-		proc.terminate()
-		proc.wait(3 * time.Second)
+	if r != nil {
+		r.shutdown()
 	}
 }
 
@@ -223,50 +153,339 @@ func (m *Manager) ClearError() {
 	m.mu.Unlock()
 }
 
-// Status возвращает активность, адрес SOCKS5 и последнюю ошибку.
-func (m *Manager) Status() (active bool, addr string, errMsg string) {
+// Status возвращает активность, готовность (консенсус загружен и прокси
+// обслуживает соединения), адрес SOCKS5 и последнюю ошибку.
+func (m *Manager) Status() (active bool, ready bool, addr string, errMsg string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.proc != nil && m.proc.alive(), m.addr, m.errMsg
+	return m.run != nil, m.ready && m.run != nil, m.addr, m.errMsg
 }
 
-func buildArgs(bin, dataDir, addr string) []string {
-	args := []string{
-		"--SocksPort", addr,
-		"--DataDirectory", dataDir,
-		"--ClientOnly", "1",
-		"--AvoidDiskWrites", "1",
-		"--RunAsDaemon", "0",
-		"--Log", "notice stdout",
+func (m *Manager) setupLogger(path string) {
+	m.logMu.Lock()
+	defer m.logMu.Unlock()
+	if m.log != nil {
+		return
 	}
-	geoDir := filepath.Dir(bin)
-	if geoip := filepath.Join(geoDir, "geoip"); fileExists(geoip) {
-		args = append(args, "--GeoIPFile", geoip)
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
+	if err != nil {
+		return
 	}
-	if geoip6 := filepath.Join(geoDir, "geoip6"); fileExists(geoip6) {
-		args = append(args, "--GeoIPv6File", geoip6)
-	}
-	return args
+	m.log = f
+	slog.SetDefault(slog.New(slog.NewTextHandler(f, &slog.HandlerOptions{Level: slog.LevelInfo})))
 }
 
-func tail(logPath string) string {
-	data, err := os.ReadFile(logPath)
-	if err != nil || len(data) == 0 {
-		return ""
+type torRun struct {
+	cancel   chan struct{}
+	done     chan struct{}
+	stateDir string
+
+	mu       sync.Mutex
+	listener net.Listener
+	proxy    *socks.Server
+	pool     *circpool.Pool
+	closed   bool
+	once     sync.Once
+}
+
+func (r *torRun) shutdown() {
+	r.once.Do(func() {
+		close(r.cancel)
+		r.closeResources()
+	})
+}
+
+func (r *torRun) closeResources() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.closed {
+		return
 	}
-	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
-	if len(lines) > 3 {
-		lines = lines[len(lines)-3:]
+	r.closed = true
+	if r.listener != nil {
+		_ = r.listener.Close()
 	}
-	var out []string
-	for _, l := range lines {
-		l = strings.TrimSpace(l)
-		if l != "" {
-			out = append(out, l)
+	if r.proxy != nil {
+		_ = r.proxy.Close()
+	}
+	if r.pool != nil {
+		r.pool.Close()
+	}
+}
+
+func (r *torRun) closedCh() <-chan struct{} {
+	return r.cancel
+}
+
+// main загружает консенсус, поднимает пул цепочек и обслуживает SOCKS5, пока
+// менеджер не остановит Tor.
+func (r *torRun) main(m *Manager) {
+	defer close(r.done)
+	defer r.closeResources()
+	cache := &directory.Cache{Dir: r.stateDir}
+	b := &builder{guards: pathselect.Guards{Dir: r.stateDir}}
+	b.guards.Dir = r.stateDir
+	b.links.OnSilent = func(relay link.Relay, opened time.Time) { b.guards.Silent(relay.Identity, relay.Addr, opened) }
+	consensus, err := loadConsensus(cache, r.cancel)
+	if err != nil {
+		if r.stopped() {
+			return
+		}
+		m.fail(r, fmt.Errorf("загрузка консенсуса Tor: %w", err))
+		return
+	}
+	b.setConsensus(consensus)
+	pool := circpool.NewPool(b, circpool.PoolConfig{})
+	r.mu.Lock()
+	if r.closed {
+		r.mu.Unlock()
+		pool.Close()
+		return
+	}
+	r.pool = pool
+	r.mu.Unlock()
+	proxy := &socks.Server{Assigner: circpool.NewAssigner(pool)}
+	r.mu.Lock()
+	if r.closed {
+		r.mu.Unlock()
+		_ = proxy.Close()
+		return
+	}
+	r.proxy = proxy
+	ln := r.listener
+	r.mu.Unlock()
+	go func() { _ = proxy.Serve(ln) }()
+	m.markReady(r)
+	if !r.stopped() {
+		go r.refreshLoop(m, cache, b)
+	}
+	<-r.cancel
+	r.closeResources()
+}
+
+func (m *Manager) markReady(r *torRun) {
+	m.mu.Lock()
+	if m.run == r {
+		m.ready = true
+		m.errMsg = ""
+	}
+	m.mu.Unlock()
+}
+
+func (m *Manager) fail(r *torRun, err error) {
+	m.mu.Lock()
+	if m.run == r {
+		m.run = nil
+		m.addr = ""
+		m.ready = false
+		m.errMsg = err.Error()
+	}
+	m.mu.Unlock()
+	r.closeResources()
+}
+
+func (r *torRun) stopped() bool {
+	select {
+	case <-r.cancel:
+		return true
+	default:
+		return false
+	}
+}
+
+// refreshLoop периодически обновляет консенсус (он действителен около 3 часов).
+func (r *torRun) refreshLoop(m *Manager, cache *directory.Cache, b *builder) {
+	ticker := time.NewTicker(25 * time.Minute)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-r.cancel:
+			return
+		case <-ticker.C:
+		}
+		if c, err := loadConsensus(cache, r.cancel); err == nil {
+			b.setConsensus(c)
+		} else if !r.stopped() {
+			slog.Warn("не удалось обновить консенсус Tor", "err", err)
 		}
 	}
-	if len(out) == 0 {
-		return ""
+}
+
+// builder строит цепочки для пула SOCKS5.
+type builder struct {
+	mu        sync.RWMutex
+	consensus *directory.Consensus
+	guards    pathselect.Guards
+	links     link.Links
+}
+
+func (b *builder) currentConsensus() *directory.Consensus {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	return b.consensus
+}
+
+func (b *builder) setConsensus(c *directory.Consensus) {
+	b.mu.Lock()
+	b.consensus = c
+	b.mu.Unlock()
+	b.links.SetParams(c.Params)
+}
+
+func (b *builder) HasExit(port uint16) bool {
+	c := b.currentConsensus()
+	if c == nil {
+		return false
 	}
-	return ": " + strings.Join(out, " | ")
+	if port == 0 {
+		_, err := pathselect.SelectExit(c)
+		return err == nil
+	}
+	_, err := pathselect.SelectExitForPort(c, port)
+	return err == nil
+}
+
+func (b *builder) Build() (*circuit.Circuit, io.Closer, error) {
+	circ, closer, _, err := b.BuildExit(0)
+	return circ, closer, err
+}
+
+func (b *builder) BuildExit(port uint16) (*circuit.Circuit, io.Closer, func(uint16) bool, error) {
+	c := b.currentConsensus()
+	if c == nil {
+		return nil, nil, nil, errors.New("консенсус Tor ещё не загружен")
+	}
+	guard, err := b.guards.Select(c, nil)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	var exit *directory.Relay
+	if port == 0 {
+		exit, err = pathselect.SelectExit(c, guard.Relay)
+	} else {
+		exit, err = pathselect.SelectExitForPort(c, port, guard.Relay)
+	}
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	middle, err := pathselect.SelectMiddle(c, guard.Relay, exit)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	circ, share, err := b.connect(guard)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	closer := closerFunc(func() error {
+		defer share.Release()
+		return circ.Destroy()
+	})
+	if !b.guards.Succeeded(guard) {
+		return nil, nil, nil, errors.Join(errors.New("a better guard may work again"), closer.Close())
+	}
+	circ.ExtendByEd25519ID = c.ExtendByEd25519ID()
+	circ.ExitAllowsIPv6 = exit.AllowsIPv6Port
+	for _, relay := range []*directory.Relay{middle, exit} {
+		if err := circ.Extend(relayInfo(relay), nil); err != nil {
+			return nil, nil, nil, errors.Join(err, closer.Close())
+		}
+	}
+	circ.StartReadLoop()
+	allows := func(other uint16) bool {
+		return port != 0 && other == port || pathselect.SuitsPort(exit, other)
+	}
+	return circ, closer, allows, nil
+}
+
+func (b *builder) connect(guard *pathselect.FirstHop) (*circuit.Circuit, *link.Share, error) {
+	began := time.Now()
+	share, err := b.links.Get(link.Relay{
+		Addr:      guard.Addr.String(),
+		Identity:  guard.Identity,
+		Ed25519ID: guard.Ed25519ID,
+	}, nil)
+	if err != nil {
+		b.guards.Failed(guard, began)
+		return nil, nil, err
+	}
+	circ, err := circuit.Create(share.Link, relayInfo(guard.Relay), nil)
+	if err != nil {
+		if share.CreateFailed() {
+			b.guards.Failed(guard, began)
+		}
+		share.Release()
+		return nil, nil, err
+	}
+	share.Created()
+	return circ, share, nil
+}
+
+func relayInfo(relay *directory.Relay) *descriptor.RelayInfo {
+	return &descriptor.RelayInfo{
+		NodeID:       relay.Identity,
+		NtorOnionKey: relay.NtorOnionKey,
+		Address:      relay.Address,
+		ORPort:       relay.ORPort,
+		Ed25519ID:    relay.Ed25519ID,
+	}
+}
+
+type closerFunc func() error
+
+func (f closerFunc) Close() error { return f() }
+
+// loadConsensus возвращает проверенный свежий консенсус из кэша или загружает
+// его с директорий Tor.
+func loadConsensus(cache *directory.Cache, cancel <-chan struct{}) (*directory.Consensus, error) {
+	text, _ := cache.LoadConsensus()
+	certs, _ := cache.LoadKeyCerts()
+	if consensus, err := checkConsensus(text, certs); err == nil {
+		cache.LoadMicrodescriptors(consensus.Relays)
+		if directory.PathFraction(consensus) >= consensus.MinPathFraction() {
+			return consensus, nil
+		}
+	}
+	select {
+	case <-cancel:
+		return nil, errors.New("остановлено")
+	default:
+	}
+	authority := directory.DirAuthorities[rand.N(len(directory.DirAuthorities))]
+	circ, l, err := directory.BootstrapCircuit(&authority, false, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _, _ = circ.Destroy(), l.Close() }()
+	if text, err = directory.FetchConsensus(circ); err != nil {
+		return nil, err
+	}
+	if certs, err = directory.FetchKeyCerts(circ); err != nil {
+		return nil, err
+	}
+	consensus, err := checkConsensus(text, certs)
+	if err != nil {
+		return nil, err
+	}
+	if err := directory.UpdateRelaysWithMicrodescriptors(circ, consensus.Relays); err != nil {
+		return nil, err
+	}
+	if directory.PathFraction(consensus) < consensus.MinPathFraction() {
+		return nil, errors.New("директории оставили слишком мало relay")
+	}
+	return consensus, errors.Join(
+		cache.SaveConsensus(text, consensus.FreshUntil, consensus.ValidUntil),
+		cache.SaveKeyCerts(certs),
+		cache.SaveMicrodescriptors(consensus.Relays),
+	)
+}
+
+func checkConsensus(text string, certs []directory.KeyCert) (*directory.Consensus, error) {
+	if err := directory.ValidateSignatures(text, certs); err != nil {
+		return nil, err
+	}
+	consensus, err := directory.ParseConsensus(text)
+	if err != nil {
+		return nil, err
+	}
+	return consensus, directory.ValidateFreshness(consensus)
 }

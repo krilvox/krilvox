@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"krilvox/internal/model"
 	"krilvox/internal/platform"
@@ -311,6 +312,19 @@ func (s *Supervisor) SetAutoStart(enabled bool) {
 		s.state.AutoStartSetting = enabled
 		// Уведомление об успехе не показываем: настройка сохраняется вместе с
 		// остальными, единый тост «Настройки сохранены» показывает интерфейс.
+		s.refreshView()
+	})
+}
+
+// SetTorEnabled включает или выключает встроенный Tor-прокси.
+func (s *Supervisor) SetTorEnabled(enabled bool) {
+	s.do(func() {
+		s.settings.TorEnabled = enabled
+		if err := s.store.SaveSettings(s.settings); err != nil {
+			s.log("error", "не удалось сохранить настройки: "+err.Error())
+		}
+		s.torLastTry = time.Time{}
+		s.syncTor()
 		s.refreshView()
 	})
 }

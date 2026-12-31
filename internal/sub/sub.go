@@ -900,7 +900,6 @@ func SortedKeys(m map[string]string) []string {
 	return out
 }
 
-
 // supportedByXray отсеивает серверы, которые Xray 26 откажется запускать:
 // VLESS без TLS/Reality/шифрования и устаревшие шифры Shadowsocks.
 func supportedByXray(cfg map[string]any) bool {

@@ -91,9 +91,9 @@ type Supervisor struct {
 	lastPhysicalAliases []string
 
 	// Встроенный Tor: поднимается только при VPN с полным покрытием сети.
-	tor         *torproxy.Manager
-	torRulesKey string
-	torLastTry  time.Time
+	tor            *torproxy.Manager
+	torLastTry     time.Time
+	torReadyLogged bool
 
 	lastSnapshot   platform.NetSnapshot
 	snapshotLoaded bool
@@ -744,8 +744,10 @@ func (s *Supervisor) refreshView() {
 	s.state.KillSwitchSetting = s.settings.KillSwitch
 	s.state.KillSwitchActive = s.killState.Active()
 	s.state.KillSwitchError = s.killError
-	torActive, torAddr, torErr := s.tor.Status()
+	torActive, torReady, torAddr, torErr := s.tor.Status()
+	s.state.TorEnabled = s.settings.TorEnabled
 	s.state.TorActive = torActive
+	s.state.TorReady = torReady
 	s.state.TorAddr = torAddr
 	s.state.TorError = torErr
 	s.state.Admin = s.lastSnapshot.Admin

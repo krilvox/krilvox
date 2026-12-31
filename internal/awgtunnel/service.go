@@ -274,7 +274,6 @@ func RunService(confString, tunnelName, logPath string) error {
 	return svc.Run(tunnelName, &tunnelService{confString, tunnelName})
 }
 
-
 var (
 	extraLogMu sync.Mutex
 	extraLog   *os.File

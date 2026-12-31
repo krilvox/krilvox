@@ -58,12 +58,12 @@ func ParseEndpoint(s string) (Endpoint, error) {
 }
 
 type AwgParams struct {
-	Jc, Jmin, Jmax     *uint16
-	S1, S2, S3, S4     *uint16
-	H1, H2, H3, H4     string
-	IPackets           [6]string
-	Extra              map[string]string
-	Detected           bool
+	Jc, Jmin, Jmax *uint16
+	S1, S2, S3, S4 *uint16
+	H1, H2, H3, H4 string
+	IPackets       [6]string
+	Extra          map[string]string
+	Detected       bool
 }
 
 var awgExtraKeys = map[string]string{

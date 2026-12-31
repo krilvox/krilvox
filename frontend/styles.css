@@ -729,6 +729,20 @@ input[type="text"], input[type="password"], textarea, .editable {
 .tor-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 12px; color: var(--muted); }
 .tor-row b { color: var(--text); }
 .tor-body .hint.err { color: var(--danger-text); }
+.tor-status.err { color: var(--danger-text); }
+.tor-toggle {
+  margin-left: auto; flex: 0 0 auto; position: relative; width: 34px; height: 18px;
+  border-radius: 9px; border: 1px solid var(--btn-border); background: var(--surface);
+  cursor: pointer; padding: 0; transition: background-color .16s ease, border-color .16s ease;
+}
+.tor-toggle .tor-knob {
+  position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%;
+  background: var(--muted); transition: transform .16s ease, background-color .16s ease;
+}
+.tor-toggle.on { background: var(--accent); border-color: var(--accent); }
+.tor-toggle.on .tor-knob { transform: translateX(16px); background: #fff; }
+.tor-head .tor-status { margin-left: auto; }
+.tor-head .tor-toggle { margin-left: 8px; }
 
 /* Карточка скорости */
 .eyebrow { font-size: 10.5px; font-weight: 700; letter-spacing: 1.1px; text-transform: uppercase; color: var(--muted); }

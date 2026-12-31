@@ -4,7 +4,7 @@ package model
 import "strings"
 
 // AppVersion — версия приложения (синхронизируется с тегом релиза).
-const AppVersion = "0.5.3"
+const AppVersion = "0.6.0"
 
 type EngineKind string
 
@@ -223,7 +223,9 @@ type BackendState struct {
 	AutoStartSetting    bool               `json:"autoStartSetting"`
 	KillSwitchActive    bool               `json:"killSwitchActive"`
 	KillSwitchError     string             `json:"killSwitchError"`
+	TorEnabled          bool               `json:"torEnabled"`
 	TorActive           bool               `json:"torActive"`
+	TorReady            bool               `json:"torReady"`
 	TorAddr             string             `json:"torAddr"`
 	TorError            string             `json:"torError"`
 	Wsl                 WslStatus          `json:"wsl"`

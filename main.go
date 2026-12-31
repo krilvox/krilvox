@@ -53,7 +53,8 @@ func (t *KVService) ImportContent(name, text string) { t.sup.ImportContent(name,
 func (t *KVService) SetSettings(killSwitch bool, manifestURL string) {
 	t.sup.SetSettings(killSwitch, manifestURL)
 }
-func (t *KVService) SetAutoStart(enabled bool) { t.sup.SetAutoStart(enabled) }
+func (t *KVService) SetAutoStart(enabled bool)  { t.sup.SetAutoStart(enabled) }
+func (t *KVService) SetTorEnabled(enabled bool) { t.sup.SetTorEnabled(enabled) }
 func (t *KVService) SetUIPrefs(language, theme, accent string) {
 	t.sup.SetUIPrefs(language, theme, accent)
 }

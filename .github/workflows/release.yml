@@ -8,9 +8,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Release version without the v prefix (for example 0.5.3)'
+        description: 'Release version without the v prefix (for example 0.6.0)'
         required: true
-        default: '0.5.3'
+        default: '0.6.0'
 
 permissions:
   contents: read
@@ -18,8 +18,6 @@ permissions:
 env:
   XRAY_VERSION: '26.12.22'
   AWG_VERSION: '3.1.20260814'
-  TOR_VERSION: '16.0'
-  TOR_BUNDLE_SHA256: '2ee123e9167318a3742778ff704e75f01d4780f05a14522d451fe011011077c4'
 
 jobs:
   test:
@@ -56,25 +54,6 @@ jobs:
           New-Item -ItemType Directory -Force internal/embedded/files/xray, internal/embedded/files/awg | Out-Null
           Copy-Item xray-tmp/geoip.dat, xray-tmp/geosite.dat internal/embedded/files/xray/
           Copy-Item xray-tmp/wintun.dll internal/embedded/files/awg/wintun.dll
-      - name: Скачать Tor Expert Bundle
-        shell: pwsh
-        run: |
-          $torVer = "${{ env.TOR_VERSION }}"
-          $torUrl = "https://archive.torproject.org/tor-package-archive/torbrowser/$torVer/tor-expert-bundle-windows-x86_64-$torVer.tar.gz"
-          Invoke-WebRequest -Uri $torUrl -OutFile tor-expert.tar.gz
-          $expected = "${{ env.TOR_BUNDLE_SHA256 }}".ToLower()
-          $actual = (Get-FileHash tor-expert.tar.gz -Algorithm SHA256).Hash.ToLower()
-          if ($actual -ne $expected) { throw "Tor archive hash mismatch: $actual != $expected" }
-          New-Item -ItemType Directory -Force tor-tmp | Out-Null
-          tar -xzf tor-expert.tar.gz -C tor-tmp
-          $torExe = Get-ChildItem tor-tmp -Recurse -Filter tor.exe | Select-Object -First 1
-          if (-not $torExe) { throw "tor.exe not found in Tor expert bundle" }
-          New-Item -ItemType Directory -Force internal/embedded/files/tor | Out-Null
-          Copy-Item $torExe.FullName internal/embedded/files/tor/tor.exe
-          foreach ($name in @("geoip", "geoip6")) {
-            $f = Get-ChildItem tor-tmp -Recurse -Filter $name | Select-Object -First 1
-            if ($f) { Copy-Item $f.FullName (Join-Path "internal/embedded/files/tor" $name) }
-          }
       - name: Собрать Krilvox.exe
         shell: pwsh
         run: |
@@ -86,7 +65,7 @@ jobs:
         shell: pwsh
         run: |
           $version = "${{ github.ref_type == 'tag' && github.ref_name || inputs.version }}".TrimStart("v")
-          if ([string]::IsNullOrEmpty($version)) { $version = "0.5.3" }
+          if ([string]::IsNullOrEmpty($version)) { $version = "0.6.0" }
           $makensis = "C:\Program Files (x86)\NSIS\makensis.exe"
           if (-not (Test-Path $makensis)) {
             choco install nsis -y --no-progress
@@ -124,7 +103,7 @@ jobs:
           set -euo pipefail
           VERSION="${{ github.ref_type == 'tag' && github.ref_name || inputs.version }}"
           VERSION="${VERSION#v}"
-          if [ -z "$VERSION" ]; then VERSION="0.5.3"; fi
+          if [ -z "$VERSION" ]; then VERSION="0.6.0"; fi
           cp dist/Krilvox-linux-amd64/Krilvox "dist/Krilvox-${VERSION}-linux-amd64"
           chmod +x "dist/Krilvox-${VERSION}-linux-amd64"
       - uses: actions/upload-artifact@v4
@@ -147,7 +126,7 @@ jobs:
           set -euo pipefail
           VERSION="${{ github.ref_type == 'tag' && github.ref_name || inputs.version }}"
           VERSION="${VERSION#v}"
-          if [ -z "$VERSION" ]; then VERSION="0.5.3"; fi
+          if [ -z "$VERSION" ]; then VERSION="0.6.0"; fi
 
           mkdir -p build/icon.iconset
           mk() { sips -z "$1" "$1" assets/krilvox.png --out "build/icon.iconset/$2" >/dev/null; }
@@ -222,14 +201,14 @@ jobs:
           set -euo pipefail
           VERSION="${{ github.ref_type == 'tag' && github.ref_name || inputs.version }}"
           VERSION="${VERSION#v}"
-          if [ -z "$VERSION" ]; then VERSION="0.5.3"; fi
+          if [ -z "$VERSION" ]; then VERSION="0.6.0"; fi
           TAG="v${VERSION}"
           cat > notes.md <<EOF
           ## Krilvox ${VERSION}
 
           ### Changes
           - Built-in Tor: when a VPN with full network coverage is connected, Krilvox automatically starts a local Tor SOCKS5 proxy on 127.0.0.1:19050 (or the next free port if busy). Tor runs strictly through the VPN: its traffic goes out the VPN interface only, physical adapters are blocked for tor.exe by firewall rules, and Tor stops as soon as the full-tunnel VPN goes down.
-          - Tor is embedded in Krilvox.exe together with its GeoIP data, so no separate installation is needed. The Tor card on the main screen shows the proxy address while it is active.
+          - Tor is now a pure Go engine built into Krilvox as a Go module (tor-go): no external tor.exe, no downloaded Tor bundle, and it starts only when the new Tor toggle on the Tor card is switched on. The proxy stops as soon as Tor is turned off or the full-tunnel VPN disconnects, and the card shows loading progress, errors and the actual SOCKS5 address.
           - Tunnel routes are added and removed with the Windows routing API (the same mechanism the official WireGuard client uses), so split-tunnel networks such as 10.60.0.0/24 reliably reach the tunnel interface.
           - After connecting, Krilvox verifies that the tunnel route is actually present in the system routing table; a missing route is restored automatically while connected.
           - WireGuard/AmneziaWG connections verify a real handshake before reporting Connected, and background handshake probes no longer run concurrently with an active tunnel using the same key.
@@ -238,7 +217,7 @@ jobs:
           - Installer no longer prints garbled taskkill output during installation or uninstallation.
           - Fixed full-tunnel route verification for WG/AWG profiles (0.0.0.0/0 was reported missing even though it was installed).
 
-                    - Tor SOCKS5 now uses custom port 19050 instead of the commonly occupied 9050, automatically picking the next free port in the 19050–19069 range and showing the actual address in the UI.
+                    - Tor SOCKS5 uses custom port 19050 (next free port in 19050–19069 if busy) and is controlled by an on/off switch.
 
           ### Downloads
           - **Windows (x64)** — installer \`Krilvox-${VERSION}-win64-setup.exe\`: Install to Program Files, shortcuts and uninstaller included; Xray, wintun and Xray-core are embedded in the binary.
@@ -277,7 +256,7 @@ jobs:
           set -euo pipefail
           VERSION="${{ github.ref_type == 'tag' && github.ref_name || inputs.version }}"
           VERSION="${VERSION#v}"
-          if [ -z "$VERSION" ]; then VERSION="0.5.3"; fi
+          if [ -z "$VERSION" ]; then VERSION="0.6.0"; fi
           TAG="v${VERSION}"
           cd artifacts
           ls -la

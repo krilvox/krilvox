@@ -279,37 +279,6 @@ func KillSwitchInstallRules(endpoints []netip.Addr, physicalAliases []string) er
 	return err
 }
 
-const torRuleGroup = "Krilvox Tor"
-
-// TorInstallRules запрещает tor.exe выходить в сеть через физические адаптеры:
-// трафик Tor разрешён только через VPN-интерфейс (на него запрета нет).
-func TorInstallRules(program string, physicalAliases []string) error {
-	_ = TorRemoveRules()
-	program = strings.TrimSpace(program)
-	if program == "" || len(physicalAliases) == 0 {
-		return nil
-	}
-	var b strings.Builder
-	n := 0
-	for _, alias := range physicalAliases {
-		n++
-		fmt.Fprintf(&b, "New-NetFirewallRule -DisplayName 'Krilvox Tor %d' -Group '%s' -Direction Outbound -Action Block -Program '%s' -InterfaceAlias '%s' -Enabled True -PolicyStore ActiveStore -ErrorAction Stop | Out-Null\n",
-			n, torRuleGroup, psQuote(program), psQuote(alias))
-	}
-	wrapped := fmt.Sprintf("try { %s } catch { Remove-NetFirewallRule -Group '%s' -PolicyStore ActiveStore -ErrorAction SilentlyContinue | Out-Null; throw $_.Exception.Message }", b.String(), torRuleGroup)
-	_, err := runPS(wrapped)
-	return err
-}
-
-func TorRemoveRules() error {
-	script := fmt.Sprintf(
-		"try { Remove-NetFirewallRule -Group '%s' -PolicyStore ActiveStore -ErrorAction SilentlyContinue | Out-Null } catch { }; "+
-			"try { Remove-NetFirewallRule -Group '%s' -ErrorAction SilentlyContinue | Out-Null } catch { }; exit 0",
-		torRuleGroup, torRuleGroup)
-	_, err := runPS(script)
-	return err
-}
-
 func chunks(in []netip.Prefix, size int) [][]netip.Prefix {
 	var out [][]netip.Prefix
 	for len(in) > size {
@@ -441,18 +410,6 @@ func KillOrphanXray(dir string) {
 	}
 	pattern := psQuote(dir) + "*"
 	script := fmt.Sprintf("Get-CimInstance Win32_Process -Filter \"Name='xray.exe'\" -ErrorAction SilentlyContinue | "+
-		"Where-Object { $_.ExecutablePath -like '%s' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }; exit 0", pattern)
-	_, _ = runPS(script)
-}
-
-// KillOrphanTor завершает tor.exe, запущенные из каталога движка Tor.
-func KillOrphanTor(dir string) {
-	dir = filepath.Clean(strings.TrimSpace(dir))
-	if dir == "" || dir == "." || dir == string(filepath.Separator) {
-		return
-	}
-	pattern := psQuote(dir) + "*"
-	script := fmt.Sprintf("Get-CimInstance Win32_Process -Filter \"Name='tor.exe'\" -ErrorAction SilentlyContinue | "+
 		"Where-Object { $_.ExecutablePath -like '%s' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }; exit 0", pattern)
 	_, _ = runPS(script)
 }

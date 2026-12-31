@@ -2,11 +2,7 @@ package supervisor
 
 import (
 	"fmt"
-	"strings"
 	"time"
-
-	"krilvox/internal/platform"
-	"krilvox/internal/torproxy"
 )
 
 // torWanted сообщает, есть ли активный VPN с маршрутом по умолчанию через его
@@ -26,40 +22,33 @@ func (s *Supervisor) torWanted() (bool, *Running) {
 	return true, r
 }
 
-func physicalAliasList(snap platform.NetSnapshot) []string {
-	adapters := snap.PhysicalAdapters(nil)
-	out := make([]string, 0, len(adapters))
-	for _, a := range adapters {
-		out = append(out, a.Alias)
-	}
-	return out
-}
-
-// syncTor приводит встроенный Tor в соответствие с текущим планом маршрутов:
-// поднимает SOCKS5 при VPN с полным покрытием сети и гасит его, когда такого
-// VPN нет. Правила firewall запрещают tor.exe ходить через физические
-// адаптеры, поэтому трафик Tor возможен только через VPN-интерфейс.
+// syncTor приводит встроенный Tor в соответствие с настройкой и текущим
+// планом маршрутов: запускает его только если пользователь включил Tor и
+// активен VPN с полным покрытием сети, и гасит при отключении любого условия.
 func (s *Supervisor) syncTor() {
-	want, r := s.torWanted()
-	active, _, _ := s.tor.Status()
-	if !want {
+	active, ready, _, _ := s.tor.Status()
+	if !s.settings.TorEnabled {
 		if active {
-			s.stopTor("остановлен: нет VPN с полным покрытием сети")
-		} else if s.torRulesKey != "" {
-			_ = platform.TorRemoveRules()
-			s.torRulesKey = ""
+			s.stopTor("выключен")
 		}
 		return
 	}
-	aliases := physicalAliasList(s.lastSnapshot)
-	key := strings.Join(aliases, "|")
+	want, r := s.torWanted()
+	if !want {
+		if active {
+			s.stopTor("остановлен: нет VPN с полным покрытием сети")
+		}
+		return
+	}
 	if active {
-		if key != s.torRulesKey {
-			if bin := torproxy.FindBinary(s.paths); bin != "" {
-				if err := platform.TorInstallRules(bin, aliases); err == nil {
-					s.torRulesKey = key
-				}
+		if ready && !s.torReadyLogged {
+			_, _, addr, _ := s.tor.Status()
+			name := r.ProfileID
+			if p, ok := s.findProfile(r.ProfileID); ok {
+				name = p.Meta.Name
 			}
+			s.log("info", fmt.Sprintf("Tor SOCKS5 готов на %s через VPN «%s»", addr, name))
+			s.torReadyLogged = true
 		}
 		return
 	}
@@ -67,38 +56,25 @@ func (s *Supervisor) syncTor() {
 		return
 	}
 	s.torLastTry = time.Now()
-	bin := torproxy.FindBinary(s.paths)
-	if bin != "" {
-		if err := platform.TorInstallRules(bin, aliases); err != nil {
-			s.log("warn", "Tor: правила firewall: "+err.Error())
-			s.torRulesKey = ""
-		} else {
-			s.torRulesKey = key
-		}
-	}
 	if err := s.tor.Start(); err != nil {
-		_ = platform.TorRemoveRules()
-		s.torRulesKey = ""
 		s.log("warn", "Tor: "+err.Error())
 		return
 	}
+	s.torReadyLogged = false
+	_, _, addr, _ := s.tor.Status()
 	name := r.ProfileID
 	if p, ok := s.findProfile(r.ProfileID); ok {
 		name = p.Meta.Name
 	}
-	_, addr, _ := s.tor.Status()
-	if addr == "" {
-		addr = torproxy.ListenAddr
-	}
-	s.log("info", fmt.Sprintf("Tor SOCKS5 запущен на %s через VPN «%s»", addr, name))
+	s.log("info", fmt.Sprintf("Tor запускается на %s через VPN «%s»", addr, name))
 }
 
 func (s *Supervisor) stopTor(reason string) {
+	active, _, _, _ := s.tor.Status()
 	s.tor.Stop()
-	_ = platform.TorRemoveRules()
-	s.torRulesKey = ""
 	s.torLastTry = time.Time{}
-	if reason != "" {
+	s.torReadyLogged = false
+	if active && reason != "" {
 		s.log("info", "Tor "+reason)
 	}
 }

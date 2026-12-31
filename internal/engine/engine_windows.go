@@ -334,11 +334,6 @@ func (m *Manager) CleanupOrphans() {
 			platform.KillOrphanXray(dir)
 		}
 	}
-	for _, dir := range m.Paths.EngineSearchDirs("tor") {
-		if fileExists(filepath.Join(dir, "tor.exe")) {
-			platform.KillOrphanTor(dir)
-		}
-	}
 	// Дать Windows снять Wintun-устройства остановленных служб и процессов.
 	time.Sleep(250 * time.Millisecond)
 	_ = platform.RemoveTunnelAdapters()

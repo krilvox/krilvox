@@ -31,12 +31,12 @@ type Conflict struct {
 }
 
 type RoutePlan struct {
-	Routes         []PlannedRoute
-	Conflicts      []Conflict
-	RankByProfile  map[string]int
-	PrimaryV4      string
-	PrimaryV6      string
-	Idle           []string
+	Routes        []PlannedRoute
+	Conflicts     []Conflict
+	RankByProfile map[string]int
+	PrimaryV4     string
+	PrimaryV6     string
+	Idle          []string
 }
 
 func (p *RoutePlan) Primary() string {
