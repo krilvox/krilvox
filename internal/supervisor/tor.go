@@ -52,7 +52,13 @@ func (s *Supervisor) syncTor() {
 		s.torLastTry = time.Now()
 		s.clearTorRelayRoutes()
 		iface := r.IfIndex
-		s.tor.SetRelayRoute(func(ip string) error { return s.addTorRelayRoute(ip, iface) })
+		s.torRelayOn.Store(true)
+		s.tor.SetRelayRoute(func(ip string) error {
+			if !s.torRelayOn.Load() {
+				return nil
+			}
+			return s.addTorRelayRoute(ip, iface)
+		})
 		if err := s.tor.Start(); err != nil {
 			s.log("warn", "Tor: "+err.Error())
 			return
@@ -78,20 +84,19 @@ func (s *Supervisor) syncTor() {
 		s.log("info", fmt.Sprintf("Tor SOCKS5 готов на %s через VPN «%s»", addr, name))
 		s.torReadyLogged = true
 	}
-	if s.torTun == nil {
+	if s.torTun == nil && !s.torTunBusy {
 		if !s.torTunLastTry.IsZero() && time.Since(s.torTunLastTry) < 15*time.Second {
 			return
 		}
 		s.torTunLastTry = time.Now()
-		if err := s.startTorTun(r); err != nil {
-			s.log("warn", "Tor TUN: "+err.Error())
-		}
+		s.launchTorTun(r)
 	}
 }
 
 func (s *Supervisor) stopTor(reason string) {
 	active, _, _, _ := s.tor.Status()
 	tun := s.torTun != nil
+	s.torRelayOn.Store(false)
 	s.stopTorTun()
 	s.tor.Stop()
 	s.clearTorRelayRoutes()

@@ -1,6 +1,7 @@
 package supervisor
 
 import (
+	"errors"
 	"fmt"
 	"net/netip"
 	"os"
@@ -22,14 +23,28 @@ type torTunState struct {
 	slot    int
 }
 
+type torTunStartResult struct {
+	state      *torTunState
+	vpnIfIndex uint32
+	err        error
+}
+
+var errTorTunCanceled = errors.New("запуск Tor TUN отменён")
+
 // torTunSlotFree выбирает слот TUN-интерфейса для прозрачного Tor, не
-// пересекаясь со слотами Xray-профилей.
+// пересекаясь со слотами Xray-профилей и запускаемым сейчас Tor TUN.
 func (s *Supervisor) torTunSlotFree() (int, error) {
 	used := map[int]bool{}
 	for _, r := range s.running {
 		if r.Engine == model.EngineXray && r.Slot > 0 {
 			used[r.Slot] = true
 		}
+	}
+	if s.torTun != nil && s.torTun.slot > 0 {
+		used[s.torTun.slot] = true
+	}
+	if s.torTunPendingSlot > 0 {
+		used[s.torTunPendingSlot] = true
 	}
 	for slot := 1; slot <= 60; slot++ {
 		if !used[slot] {
@@ -39,33 +54,51 @@ func (s *Supervisor) torTunSlotFree() (int, error) {
 	return 0, fmt.Errorf("слишком много одновременных TUN-интерфейсов (максимум 60)")
 }
 
-// startTorTun поднимает прозрачный TUN-интерфейс через Xray-core, который
-// направляет весь системный трафик в локальный SOCKS5 встроенного Tor. Tor
-// при этом остаётся в VPN-туннеле: /32 маршруты к его guard/directory узлам
-// идут через VPN-интерфейс напрямую.
-func (s *Supervisor) startTorTun(r *Running) error {
-	if s.torTun != nil {
-		return nil
+// launchTorTun запускает прозрачный TUN-интерфейс в фоне: ожидание адаптера
+// и запуск Xray-core могут занимать десятки секунд, поэтому цикл супервизора
+// не должен их ждать. Результат возвращается через s.torTunResults.
+func (s *Supervisor) launchTorTun(r *Running) {
+	if s.torTun != nil || s.torTunBusy {
+		return
 	}
 	active, ready, addr, _ := s.tor.Status()
 	if !active || !ready {
-		return fmt.Errorf("Tor ещё не готов")
-	}
-	_, portStr, ok := strings.Cut(addr, ":")
-	if !ok {
-		return fmt.Errorf("некорректный адрес Tor %q", addr)
-	}
-	port, err := strconv.Atoi(portStr)
-	if err != nil || port <= 0 || port > 65535 {
-		return fmt.Errorf("некорректный порт Tor %q", addr)
+		return
 	}
 	slot, err := s.torTunSlotFree()
 	if err != nil {
-		return err
+		s.log("warn", "Tor TUN: "+err.Error())
+		return
+	}
+	s.torTunBusy = true
+	s.torTunPendingSlot = slot
+	s.torTunAbort.Store(false)
+	iface := r.IfIndex
+	go func() {
+		st, err := s.buildTorTun(slot, addr, iface)
+		s.torTunResults <- torTunStartResult{state: st, vpnIfIndex: iface, err: err}
+	}()
+}
+
+// buildTorTun поднимает TUN-интерфейс через Xray-core, направляющий весь
+// системный трафик в локальный SOCKS5 встроенного Tor. Tor при этом остаётся
+// в VPN-туннеле: /32 маршруты к его guard/directory узлам идут через
+// VPN-интерфейс напрямую.
+func (s *Supervisor) buildTorTun(slot int, addr string, vpnIfIndex uint32) (*torTunState, error) {
+	_, portStr, ok := strings.Cut(addr, ":")
+	if !ok {
+		return nil, fmt.Errorf("некорректный адрес Tor %q", addr)
+	}
+	port, err := strconv.Atoi(portStr)
+	if err != nil || port <= 0 || port > 65535 {
+		return nil, fmt.Errorf("некорректный порт Tor %q", addr)
+	}
+	if s.torTunAbort.Load() {
+		return nil, errTorTunCanceled
 	}
 	socksPort, err := allocateLocalPort()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	cfg := map[string]any{
 		"log": map[string]any{"loglevel": "warning"},
@@ -81,7 +114,7 @@ func (s *Supervisor) startTorTun(r *Running) error {
 	}
 	built, err := xraycfg.BuildRuntime(cfg, slot, socksPort)
 	if err != nil {
-		return fmt.Errorf("конфиг Tor TUN: %w", err)
+		return nil, fmt.Errorf("конфиг Tor TUN: %w", err)
 	}
 	// Исходящий Xray здесь — только локальный SOCKS5 Tor (127.0.0.1), поэтому
 	// привязка исходящих к интерфейсу по умолчанию не нужна и мешала бы loopback.
@@ -98,19 +131,19 @@ func (s *Supervisor) startTorTun(r *Running) error {
 	}
 	pretty, err := xraycfg.MarshalPretty(built.Value)
 	if err != nil {
-		return fmt.Errorf("сериализация конфига Tor TUN: %w", err)
+		return nil, fmt.Errorf("сериализация конфига Tor TUN: %w", err)
 	}
 	dir := s.paths.RuntimeDir("tor-tun")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return fmt.Errorf("каталог Tor TUN: %w", err)
+		return nil, fmt.Errorf("каталог Tor TUN: %w", err)
 	}
 	cfgPath := dir + "/xray.json"
 	if err := store.WriteFileAtomic(cfgPath, pretty); err != nil {
-		return fmt.Errorf("конфиг Tor TUN не записан: %w", err)
+		return nil, fmt.Errorf("конфиг Tor TUN не записан: %w", err)
 	}
 	handle, err := s.engine.StartTunnel(model.EngineXray, "tor-tun", cfgPath)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	var expected []netip.Prefix
 	for _, s2 := range built.AdapterIPs() {
@@ -125,8 +158,12 @@ func (s *Supervisor) startTorTun(r *Running) error {
 	}
 	ifIndex, err := s.waitForInterface(run, 25*time.Second)
 	if err != nil {
-		_ = s.engine.StopTunnel(handle)
-		return err
+		go func() { _ = s.engine.StopTunnel(handle) }()
+		return nil, err
+	}
+	if s.torTunAbort.Load() {
+		go func() { _ = s.engine.StopTunnel(handle) }()
+		return nil, errTorTunCanceled
 	}
 	ops := []platform.NetOp{
 		platform.SetMetricOp(ifIndex, "IPv4", 1),
@@ -140,19 +177,60 @@ func (s *Supervisor) startTorTun(r *Running) error {
 			platform.RemoveRoute("0.0.0.0/0", ifIndex, "0.0.0.0"),
 			platform.RemoveRoute("::/0", ifIndex, "::"),
 		})
-		_ = s.engine.StopTunnel(handle)
-		return fmt.Errorf("маршруты Tor TUN: %w", err)
+		go func() { _ = s.engine.StopTunnel(handle) }()
+		return nil, fmt.Errorf("маршруты Tor TUN: %w", err)
 	}
-	s.torTun = &torTunState{handle: handle, alias: built.InterfaceName, ifIndex: ifIndex, slot: slot}
+	return &torTunState{handle: handle, alias: built.InterfaceName, ifIndex: ifIndex, slot: slot}, nil
+}
+
+// handleTorTunResult принимает результат фонового запуска Tor TUN в цикле
+// супервизора и либо вводит его в работу, либо сразу снимает.
+func (s *Supervisor) handleTorTunResult(res torTunStartResult) {
+	s.torTunBusy = false
+	s.torTunPendingSlot = 0
+	if res.err != nil {
+		if !errors.Is(res.err, errTorTunCanceled) {
+			s.log("warn", "Tor TUN: "+res.err.Error())
+		}
+		return
+	}
+	accepted := false
+	var r *Running
+	if s.settings.TorEnabled && s.torTun == nil {
+		if want, rr := s.torWanted(); want && rr != nil && rr.IfIndex == res.vpnIfIndex {
+			accepted = true
+			r = rr
+		}
+	}
+	if !accepted {
+		s.discardTorTun(res.state)
+		return
+	}
+	s.torTun = res.state
 	name := r.ProfileID
 	if p, ok := s.findProfile(r.ProfileID); ok {
 		name = p.Meta.Name
 	}
-	s.log("info", fmt.Sprintf("Tor: прозрачный режим включён — весь трафик идёт через VPN «%s» → Tor (интерфейс %s)", name, built.InterfaceName))
-	return nil
+	s.log("info", fmt.Sprintf("Tor: прозрачный режим включён — весь трафик идёт через VPN «%s» → Tor (интерфейс %s)", name, res.state.alias))
+	s.refreshView()
+}
+
+// discardTorTun снимает маршруты и останавливает TUN-интерфейс, который не
+// был принят в работу (Tor выключили или VPN сменился во время запуска).
+func (s *Supervisor) discardTorTun(st *torTunState) {
+	if st == nil {
+		return
+	}
+	_ = platform.RunNetOps([]platform.NetOp{
+		platform.RemoveRoute("0.0.0.0/0", st.ifIndex, "0.0.0.0"),
+		platform.RemoveRoute("::/0", st.ifIndex, "::"),
+	})
+	handle := st.handle
+	go func() { _ = s.engine.StopTunnel(handle) }()
 }
 
 func (s *Supervisor) stopTorTun() {
+	s.torTunAbort.Store(true)
 	tun := s.torTun
 	if tun == nil {
 		return
@@ -162,7 +240,8 @@ func (s *Supervisor) stopTorTun() {
 		platform.RemoveRoute("0.0.0.0/0", tun.ifIndex, "0.0.0.0"),
 		platform.RemoveRoute("::/0", tun.ifIndex, "::"),
 	})
-	_ = s.engine.StopTunnel(tun.handle)
+	handle := tun.handle
+	go func() { _ = s.engine.StopTunnel(handle) }()
 	s.log("info", "Tor: прозрачный режим выключен")
 }
 

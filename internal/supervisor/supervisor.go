@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"krilvox/internal/engine"
@@ -91,13 +92,18 @@ type Supervisor struct {
 	lastPhysicalAliases []string
 
 	// Встроенный Tor: поднимается только при VPN с полным покрытием сети.
-	tor            *torproxy.Manager
-	torLastTry     time.Time
-	torTunLastTry  time.Time
-	torReadyLogged bool
-	torTun         *torTunState
-	torRelayMu     sync.Mutex
-	torRelayRoutes map[string]appliedRoute
+	tor               *torproxy.Manager
+	torLastTry        time.Time
+	torTunLastTry     time.Time
+	torReadyLogged    bool
+	torTun            *torTunState
+	torTunBusy        bool
+	torTunPendingSlot int
+	torTunAbort       atomic.Bool
+	torTunResults     chan torTunStartResult
+	torRelayOn        atomic.Bool
+	torRelayMu        sync.Mutex
+	torRelayRoutes    map[string]appliedRoute
 
 	lastSnapshot   platform.NetSnapshot
 	snapshotLoaded bool
@@ -162,6 +168,7 @@ func New(paths store.AppPaths) *Supervisor {
 		restoreAttempts:      map[string]int{},
 		restoreResults:       make(chan restoreStartResult, 32),
 		restoreVerifyResults: make(chan restoreVerifyResult, 32),
+		torTunResults:        make(chan torTunStartResult, 4),
 	}
 	s.initialize()
 	return s
@@ -499,6 +506,8 @@ func (s *Supervisor) loop() {
 			s.handleRestoreStartResult(res)
 		case res := <-s.restoreVerifyResults:
 			s.handleRestoreVerifyResult(res)
+		case res := <-s.torTunResults:
+			s.handleTorTunResult(res)
 		case <-ticker.C:
 			for {
 				select {

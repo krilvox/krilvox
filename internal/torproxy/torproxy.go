@@ -257,25 +257,42 @@ type torRun struct {
 func (r *torRun) shutdown() {
 	r.once.Do(func() {
 		close(r.cancel)
-		r.closeResources()
+		// Слушатель закрываем синхронно, чтобы порт освободился сразу после
+		// Stop. Закрытие SOCKS-сервера и пула цепочек может ждать сетевые
+		// операции (Destroy цепочек, дозвон до guard), поэтому уводим его в фон.
+		r.mu.Lock()
+		ln := r.listener
+		r.listener = nil
+		r.mu.Unlock()
+		if ln != nil {
+			_ = ln.Close()
+		}
+		go r.closeResources()
 	})
 }
 
 func (r *torRun) closeResources() {
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	if r.closed {
+		r.mu.Unlock()
 		return
 	}
 	r.closed = true
-	if r.listener != nil {
-		_ = r.listener.Close()
+	ln := r.listener
+	r.listener = nil
+	proxy := r.proxy
+	r.proxy = nil
+	pool := r.pool
+	r.pool = nil
+	r.mu.Unlock()
+	if ln != nil {
+		_ = ln.Close()
 	}
-	if r.proxy != nil {
-		_ = r.proxy.Close()
+	if proxy != nil {
+		_ = proxy.Close()
 	}
-	if r.pool != nil {
-		r.pool.Close()
+	if pool != nil {
+		pool.Close()
 	}
 }
 
@@ -322,6 +339,11 @@ func (r *torRun) main(m *Manager) {
 	}
 	r.proxy = proxy
 	ln := r.listener
+	if r.closed || ln == nil {
+		r.mu.Unlock()
+		_ = proxy.Close()
+		return
+	}
 	r.mu.Unlock()
 	go func() { _ = proxy.Serve(ln) }()
 	m.markReady(r)
