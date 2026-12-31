@@ -88,12 +88,6 @@ func (m *Manager) SetRelayRoute(fn func(ip string) error) {
 	m.mu.Unlock()
 }
 
-func (m *Manager) getRelayRoute() func(string) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.relayRoute
-}
-
 // ListenAddr возвращает локальный SOCKS5-адрес Tor.
 func (m *Manager) ListenAddr() string {
 	if strings.TrimSpace(m.Addr) != "" {
@@ -154,7 +148,9 @@ func (m *Manager) Start() error {
 	}
 	_ = os.MkdirAll(m.paths.LogsDir(), 0o755)
 	m.setupLogger(filepath.Join(m.paths.LogsDir(), "tor.log"))
-	r := &torRun{cancel: make(chan struct{}), done: make(chan struct{}), listener: ln, stateDir: stateDir, relayRoute: m.getRelayRoute()}
+	// m.mu уже удерживается в Start, поэтому читаем поле напрямую: повторный
+	// захват того же мьютекса приводил к вечному зависанию цикла супервизора.
+	r := &torRun{cancel: make(chan struct{}), done: make(chan struct{}), listener: ln, stateDir: stateDir, relayRoute: m.relayRoute}
 	m.run = r
 	m.addr = addr
 	m.ready = false
