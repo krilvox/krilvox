@@ -34,7 +34,7 @@ func (s *Supervisor) speedtestUpdate(fn func(*model.SpeedTestView)) {
 }
 
 func (s *Supervisor) runSpeedTest() {
-	client := &http.Client{Timeout: 20 * time.Second}
+	client := &http.Client{Timeout: 30 * time.Second}
 	fail := func(err error) {
 		s.speedtestUpdate(func(v *model.SpeedTestView) {
 			v.Running = false
@@ -118,9 +118,11 @@ func (s *Supervisor) runSpeedTest() {
 		v.Stage = "upload"
 	})
 
-	// 3. Отдача: 8 МБ на /__up.
-	const upBytes = 8 << 20
-	upCtx, upCancel := context.WithTimeout(context.Background(), 14*time.Second)
+	// 3. Отдача: 4 МБ на /__up. На медленном канале (например, через Tor)
+	// запрос может не успеть полностью отправиться к дедлайну — тогда скорость
+	// считаем по уже отправленным байтам, а не роняем тест.
+	const upBytes = 4 << 20
+	upCtx, upCancel := context.WithTimeout(context.Background(), 18*time.Second)
 	defer upCancel()
 	payload := make([]byte, upBytes)
 	for i := range payload {
@@ -134,18 +136,23 @@ func (s *Supervisor) runSpeedTest() {
 	ureq.ContentLength = upBytes
 	ustart := time.Now()
 	uresp, err := client.Do(ureq)
-	if err != nil {
-		fail(err)
-		return
-	}
-	_, _ = io.Copy(io.Discard, uresp.Body)
-	_ = uresp.Body.Close()
 	uelapsed := time.Since(ustart).Seconds()
-	if uresp.StatusCode >= 400 || uelapsed <= 0 {
-		fail(fmt.Errorf("не удалось измерить скорость отдачи"))
-		return
+	sent := pr.Sent()
+	if err != nil {
+		if upCtx.Err() != context.DeadlineExceeded || sent < 128<<10 || uelapsed <= 0 {
+			fail(err)
+			return
+		}
+	} else {
+		_, _ = io.Copy(io.Discard, uresp.Body)
+		_ = uresp.Body.Close()
+		if uresp.StatusCode >= 400 || uelapsed <= 0 {
+			fail(fmt.Errorf("не удалось измерить скорость отдачи"))
+			return
+		}
+		sent = upBytes
 	}
-	upMbps := float64(upBytes) * 8 / uelapsed / 1e6
+	upMbps := float64(sent) * 8 / uelapsed / 1e6
 	s.speedtestUpdate(func(v *model.SpeedTestView) {
 		v.UploadMbps = upMbps
 		v.Progress = 1
@@ -159,7 +166,7 @@ func (s *Supervisor) runSpeedTest() {
 type progressReader struct {
 	r          io.Reader
 	total      int64
-	read       int64
+	read       atomic.Int64
 	lastReport time.Time
 	onProgress func(float64)
 }
@@ -167,10 +174,10 @@ type progressReader struct {
 func (p *progressReader) Read(b []byte) (int, error) {
 	n, err := p.r.Read(b)
 	if n > 0 {
-		p.read += int64(n)
+		total := p.read.Add(int64(n))
 		if time.Since(p.lastReport) > 120*time.Millisecond {
 			p.lastReport = time.Now()
-			f := float64(p.read) / float64(p.total)
+			f := float64(total) / float64(p.total)
 			if f > 1 {
 				f = 1
 			}
@@ -179,3 +186,5 @@ func (p *progressReader) Read(b []byte) (int, error) {
 	}
 	return n, err
 }
+
+func (p *progressReader) Sent() int64 { return p.read.Load() }

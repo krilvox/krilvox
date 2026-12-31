@@ -681,7 +681,7 @@ function torCard() {
     status = `<span class="tor-status on"><i class="live-dot on"></i>${esc(t("tor.active"))}</span>`;
     const tunErr = state.torTunError ? `<div class="hint err">${esc(locBackend(state.torTunError))}</div>` : "";
     const chains = (state.torCircuits || []).map((c) => {
-      const hops = (c.hops || []).map((h) => `<span class="tor-hop" title="${esc(h.ip)}">${esc(h.name || h.ip)}</span>`).join(`<span class="tor-arrow">→</span>`);
+      const hops = (c.hops || []).map((h) => `<span class="tor-hop" title="${esc(h.ip)}">${h.country ? flagImg(h.country, "flag-tor") : ""}${esc(h.name || h.ip)}</span>`).join(`<span class="tor-arrow">→</span>`);
       return `<div class="tor-chain"><span class="tor-chain-num">#${esc(c.id)}</span><span class="tor-chain-hops">${hops}</span></div>`;
     }).join("");
     body = `${tunErr}<div class="tor-row"><span>${esc(t("tor.socks"))}</span><span class="tor-addr"><b class="mono">${esc(addr)}</b><button class="btn small ghost" data-action="copy-tor-addr">${esc(t("tor.copy"))}</button></span></div>

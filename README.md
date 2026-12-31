@@ -147,3 +147,7 @@ README.md
 `settings.json`, `subscriptions.json` and `meta.json` stay compatible with earlier versions.
 
 On first launch, the old-name data folder `%ProgramData%\TunnelDeck` is renamed to `%ProgramData%\Krilvox` (profiles, settings and `state\hwid.txt` are kept). If the old folder is locked by a running TunnelDeck service and cannot be renamed, the app keeps using it; legacy `td-*` services, `td-*`/`tdx*` adapters and `TunnelDeck` firewall rules are cleaned up on start and exit.
+
+## GeoIP data
+
+Tor circuit country flags use a compact embedded IP-to-country table derived from DB-IP Lite (IP Geolocation by DB-IP, https://db-ip.com, CC BY 4.0).

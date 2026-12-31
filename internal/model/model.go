@@ -4,7 +4,7 @@ package model
 import "strings"
 
 // AppVersion — версия приложения (синхронизируется с тегом релиза).
-const AppVersion = "0.7.5"
+const AppVersion = "0.7.6"
 
 type EngineKind string
 
@@ -188,8 +188,9 @@ type Toast struct {
 }
 
 type TorCircuitHop struct {
-	Name string `json:"name"`
-	IP   string `json:"ip"`
+	Name    string `json:"name"`
+	IP      string `json:"ip"`
+	Country string `json:"country,omitempty"`
 }
 
 type TorCircuitView struct {

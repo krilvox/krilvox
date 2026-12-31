@@ -8,9 +8,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Release version without the v prefix (for example 0.7.5)'
+        description: 'Release version without the v prefix (for example 0.7.6)'
         required: true
-        default: '0.7.5'
+        default: '0.7.6'
 
 permissions:
   contents: read
@@ -65,7 +65,7 @@ jobs:
         shell: pwsh
         run: |
           $version = "${{ github.ref_type == 'tag' && github.ref_name || inputs.version }}".TrimStart("v")
-          if ([string]::IsNullOrEmpty($version)) { $version = "0.7.5" }
+          if ([string]::IsNullOrEmpty($version)) { $version = "0.7.6" }
           $makensis = "C:\Program Files (x86)\NSIS\makensis.exe"
           if (-not (Test-Path $makensis)) {
             choco install nsis -y --no-progress
@@ -103,7 +103,7 @@ jobs:
           set -euo pipefail
           VERSION="${{ github.ref_type == 'tag' && github.ref_name || inputs.version }}"
           VERSION="${VERSION#v}"
-          if [ -z "$VERSION" ]; then VERSION="0.7.5"; fi
+          if [ -z "$VERSION" ]; then VERSION="0.7.6"; fi
           cp dist/Krilvox-linux-amd64/Krilvox "dist/Krilvox-${VERSION}-linux-amd64"
           chmod +x "dist/Krilvox-${VERSION}-linux-amd64"
       - uses: actions/upload-artifact@v4
@@ -126,7 +126,7 @@ jobs:
           set -euo pipefail
           VERSION="${{ github.ref_type == 'tag' && github.ref_name || inputs.version }}"
           VERSION="${VERSION#v}"
-          if [ -z "$VERSION" ]; then VERSION="0.7.5"; fi
+          if [ -z "$VERSION" ]; then VERSION="0.7.6"; fi
 
           mkdir -p build/icon.iconset
           mk() { sips -z "$1" "$1" assets/krilvox.png --out "build/icon.iconset/$2" >/dev/null; }
@@ -201,7 +201,7 @@ jobs:
           set -euo pipefail
           VERSION="${{ github.ref_type == 'tag' && github.ref_name || inputs.version }}"
           VERSION="${VERSION#v}"
-          if [ -z "$VERSION" ]; then VERSION="0.7.5"; fi
+          if [ -z "$VERSION" ]; then VERSION="0.7.6"; fi
           TAG="v${VERSION}"
           cat > notes.md <<EOF
           ## Krilvox ${VERSION}
@@ -237,6 +237,9 @@ jobs:
           - Fixed the UI freeze when Tor starts (the root cause of the "stuck on Connecting" issue): `torproxy.Manager.Start` re-locked its own mutex via `getRelayRoute()`, deadlocking the supervisor loop forever. The relay route is now read directly under the already-held lock.
 
           - Fixed transparent Tor mode not starting: the TUN router config used the removed legacy `settings.servers` format for the local SOCKS5 outbound, so Xray rejected it and Tor stayed a local proxy only. The outbound now uses the flat `settings` format, and Tor TUN start errors are shown in the Tor card.
+
+          - Tor circuit hops now show country flags (embedded DB-IP Lite GeoIP table, CC BY 4.0).
+          - Speed test upload no longer fails on slow links (e.g. through Tor): a shorter 4 MB payload and partial-progress measurement instead of a 14 s hard timeout error.
 
           ### Downloads
           - **Windows (x64)** — installer \`Krilvox-${VERSION}-win64-setup.exe\`: Install to Program Files, shortcuts and uninstaller included; Xray, wintun and Xray-core are embedded in the binary.
@@ -275,7 +278,7 @@ jobs:
           set -euo pipefail
           VERSION="${{ github.ref_type == 'tag' && github.ref_name || inputs.version }}"
           VERSION="${VERSION#v}"
-          if [ -z "$VERSION" ]; then VERSION="0.7.5"; fi
+          if [ -z "$VERSION" ]; then VERSION="0.7.6"; fi
           TAG="v${VERSION}"
           cd artifacts
           ls -la

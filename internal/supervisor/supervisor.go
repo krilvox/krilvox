@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"krilvox/internal/engine"
+	"krilvox/internal/geoip"
 	"krilvox/internal/model"
 	"krilvox/internal/platform"
 	"krilvox/internal/profiles"
@@ -1001,7 +1002,7 @@ func (s *Supervisor) torCircuitViews() []model.TorCircuitView {
 	for _, c := range circs {
 		hops := make([]model.TorCircuitHop, 0, len(c.Hops))
 		for _, h := range c.Hops {
-			hops = append(hops, model.TorCircuitHop{Name: h.Name, IP: h.IP})
+			hops = append(hops, model.TorCircuitHop{Name: h.Name, IP: h.IP, Country: geoip.Country(h.IP)})
 		}
 		out = append(out, model.TorCircuitView{ID: c.ID, Hops: hops})
 	}
