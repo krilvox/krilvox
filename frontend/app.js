@@ -683,7 +683,7 @@ function torCard() {
       const hops = (c.hops || []).map((h) => `<span class="tor-hop" title="${esc(h.ip)}">${esc(h.name || h.ip)}</span>`).join(`<span class="tor-arrow">→</span>`);
       return `<div class="tor-chain"><span class="tor-chain-num">#${esc(c.id)}</span><span class="tor-chain-hops">${hops}</span></div>`;
     }).join("");
-    body = `<div class="tor-row"><span>${esc(t("tor.socks"))}</span><b class="mono">${esc(addr)}</b></div>
+    body = `<div class="tor-row"><span>${esc(t("tor.socks"))}</span><span class="tor-addr"><b class="mono">${esc(addr)}</b><button class="btn small ghost" data-action="copy-tor-addr">${esc(t("tor.copy"))}</button></span></div>
       <div class="hint">${esc(t("tor.hint", { addr }))}</div>
       <div class="tor-chains-head">
         <span class="eyebrow">${esc(t("tor.chains"))}</span>
@@ -1914,6 +1914,11 @@ async function doAction(action, value, el) {
     case "refresh-tor":
       call("RefreshTor");
       break;
+    case "copy-tor-addr": {
+      const addr = state.torAddr || "127.0.0.1:19050";
+      try { await navigator.clipboard.writeText(addr); showToast({ kind: "success", text: t("tor.copied", { addr }) }); } catch (e) { showToast({ kind: "warning", text: t("toast.copyFailed") }); }
+      break;
+    }
     case "open-speedtest":
       openModal({ type: "speedtest" });
       break;
