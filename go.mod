@@ -5,7 +5,7 @@ go 1.27
 toolchain go1.27.3
 
 require (
-	github.com/amnezia-vpn/amneziawg-go/v3 v3.1.20260814
+	github.com/amnezia-vpn/amneziawg-go/v3 v3.1.20261221
 	github.com/amnezia-vpn/amneziawg-windows/v3 v3.1.20260814
 	github.com/cvsouth/tor-go v0.1.185
 	github.com/wailsapp/wails/v3 v3.0.0-alpha.63
