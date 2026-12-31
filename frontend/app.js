@@ -652,7 +652,14 @@ function heroCard(p) {
   </section>`;
 }
 
+function torAvailable() {
+  const plan = state && state.plan;
+  if (!plan || !plan.fullCover) return false;
+  return (plan.rows || []).some((r) => r.prefix === "0.0.0.0/0");
+}
+
 function torCard() {
+  if (!torAvailable()) return "";
   const enabled = !!state.torEnabled;
   const active = !!state.torActive;
   const ready = !!state.torReady;
@@ -1050,7 +1057,7 @@ function detailsSignature(p) {
     warnings: p.warnings, details: p.details, hostMasks: p.hostMasks, effectiveRoutes: p.effectiveRoutes,
     endpoints: p.endpoints, socksPort: p.socksPort, tunnelName: p.tunnelName, awgVersionHint: p.awgVersionHint,
     latencyMs: p.latencyMs || 0,
-    torEnabled: !!state.torEnabled, torActive: !!state.torActive, torReady: !!state.torReady,
+    torAvailable: torAvailable(), torEnabled: !!state.torEnabled, torActive: !!state.torActive, torReady: !!state.torReady,
     torAddr: state.torAddr || "", torError: state.torError || "",
     theme: prefs.theme, lang: uiLang,
   });
