@@ -21,8 +21,14 @@ import (
 const (
 	// BundleVersion — версия Tor Expert Bundle, встроенного в релизную сборку.
 	BundleVersion = "16.0"
-	// ListenAddr — локальный SOCKS5-прокси Tor.
-	ListenAddr = "127.0.0.1:9050"
+	// DefaultPort — базовый порт локального SOCKS5-прокси Tor. Стандартный
+	// 9050 часто занят другим Tor-клиентом, поэтому используется отдельный
+	// диапазон; если порт занят, берётся следующий свободный.
+	DefaultPort = 19050
+	// PortRange — сколько портов подряд проверять начиная с DefaultPort.
+	PortRange = 20
+	// ListenAddr — адрес SOCKS5 по умолчанию.
+	ListenAddr = "127.0.0.1:19050"
 )
 
 // ListenAddr возвращает локальный SOCKS5-адрес Tor.
@@ -31,6 +37,29 @@ func (m *Manager) ListenAddr() string {
 		return m.Addr
 	}
 	return ListenAddr
+}
+
+// resolveAddr выбирает свободный локальный адрес для SOCKS5: явно заданный
+// Addr, либо первый свободный порт из диапазона DefaultPort..DefaultPort+PortRange.
+func (m *Manager) resolveAddr() (string, error) {
+	if custom := strings.TrimSpace(m.Addr); custom != "" {
+		ln, err := net.Listen("tcp", custom)
+		if err != nil {
+			return "", fmt.Errorf("адрес %s занят: %w", custom, err)
+		}
+		_ = ln.Close()
+		return custom, nil
+	}
+	for port := DefaultPort; port < DefaultPort+PortRange; port++ {
+		addr := fmt.Sprintf("127.0.0.1:%d", port)
+		ln, err := net.Listen("tcp", addr)
+		if err != nil {
+			continue
+		}
+		_ = ln.Close()
+		return addr, nil
+	}
+	return "", fmt.Errorf("нет свободного порта для Tor (%d–%d)", DefaultPort, DefaultPort+PortRange-1)
 }
 
 // Manager управляет единственным процессом Tor.
@@ -94,14 +123,11 @@ func (m *Manager) Start() error {
 		m.errMsg = err.Error()
 		return err
 	}
-	addr := m.ListenAddr()
-	ln, err := net.Listen("tcp", addr)
+	addr, err := m.resolveAddr()
 	if err != nil {
-		err = fmt.Errorf("адрес %s занят: %w", addr, err)
 		m.errMsg = err.Error()
 		return err
 	}
-	_ = ln.Close()
 	dataDir := filepath.Join(m.paths.StateDir(), "tor")
 	if err := os.MkdirAll(dataDir, 0o700); err != nil {
 		err = fmt.Errorf("каталог данных Tor: %w", err)

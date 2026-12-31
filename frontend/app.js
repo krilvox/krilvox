@@ -658,8 +658,8 @@ function torCard() {
     ? `<span class="tor-status on"><i class="live-dot on"></i>${esc(t("tor.active"))}</span>`
     : `<span class="tor-status">${esc(t("tor.error"))}</span>`;
   const body = state.torActive
-    ? `<div class="tor-row"><span>${esc(t("tor.socks"))}</span><b class="mono">${esc(state.torAddr || "127.0.0.1:9050")}</b></div>
-       <div class="hint">${esc(t("tor.hint"))}</div>`
+    ? `<div class="tor-row"><span>${esc(t("tor.socks"))}</span><b class="mono">${esc(state.torAddr || "127.0.0.1:19050")}</b></div>
+       <div class="hint">${esc(t("tor.hint", { addr: state.torAddr || "127.0.0.1:19050" }))}</div>`
     : `<div class="hint err">${esc(locBackend(state.torError))}</div>`;
   return `<section class="card tor-card">
     <div class="tor-head"><span class="eyebrow">${esc(t("tor.title"))}</span>${status}</div>

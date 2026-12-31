@@ -184,7 +184,7 @@ func (m *Manager) EngineViews() []model.EngineView {
 	views = append(views, model.EngineView{
 		Component: "tor", Title: "Tor", Ready: torReady, Version: torproxy.BundleVersion,
 		Path: torPath, Managed: false,
-		Note: "Встроенный Tor: локальный SOCKS5 127.0.0.1:9050 запускается автоматически при VPN с полным покрытием сети и работает только через VPN.",
+		Note: "Встроенный Tor: локальный SOCKS5 127.0.0.1:19050 (или следующий свободный порт) запускается автоматически при VPN с полным покрытием сети и работает только через VPN.",
 	})
 	return views
 }

@@ -86,7 +86,11 @@ func (s *Supervisor) syncTor() {
 	if p, ok := s.findProfile(r.ProfileID); ok {
 		name = p.Meta.Name
 	}
-	s.log("info", fmt.Sprintf("Tor SOCKS5 запущен на %s через VPN «%s»", torproxy.ListenAddr, name))
+	_, addr, _ := s.tor.Status()
+	if addr == "" {
+		addr = torproxy.ListenAddr
+	}
+	s.log("info", fmt.Sprintf("Tor SOCKS5 запущен на %s через VPN «%s»", addr, name))
 }
 
 func (s *Supervisor) stopTor(reason string) {

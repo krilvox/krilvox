@@ -226,7 +226,7 @@ export const I18N = {
     "tor.title": "Tor-прокси",
     "tor.active": "Активен через VPN",
     "tor.socks": "SOCKS5 (TCP)",
-    "tor.hint": "Укажите 127.0.0.1:9050 в приложении — трафик Tor идёт только через VPN и без VPN не работает.",
+    "tor.hint": "Укажите {addr} в приложении — трафик Tor идёт только через VPN и без VPN не работает.",
     "tor.error": "Tor не запущен",
 
     "about.title": "О программе",
@@ -523,7 +523,7 @@ export const I18N = {
     "tor.title": "Tor proxy",
     "tor.active": "Active through VPN",
     "tor.socks": "SOCKS5 (TCP)",
-    "tor.hint": "Point an app at 127.0.0.1:9050 — Tor traffic goes only through the VPN and stops without it.",
+    "tor.hint": "Point an app at {addr} — Tor traffic goes only through the VPN and stops without it.",
     "tor.error": "Tor is not running",
 
     "about.title": "About",
