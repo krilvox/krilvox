@@ -1,6 +1,7 @@
 package supervisor
 
 import (
+	"context"
 	"net"
 	"os"
 	"regexp"
@@ -297,12 +298,15 @@ func probeTCP(host string, port int) int {
 
 // probeICMP отправляет эхо-запрос (нужны права администратора на Windows).
 func probeICMP(host string) int {
-	ips, err := net.LookupIP(host)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	addrs, err := directResolver.LookupIPAddr(ctx, host)
+	cancel()
 	if err != nil {
 		return 0
 	}
 	var v4, v6 net.IP
-	for _, ip := range ips {
+	for _, r := range addrs {
+		ip := r.IP
 		if ip4 := ip.To4(); ip4 != nil && v4 == nil {
 			v4 = ip4
 		}

@@ -100,6 +100,7 @@ type Supervisor struct {
 	torTunBusy        bool
 	torTunPendingSlot int
 	torTunAbort       atomic.Bool
+	torTunStartDone   chan struct{}
 	torTunResults     chan torTunStartResult
 	torRelayOn        atomic.Bool
 	torRelayMu        sync.Mutex

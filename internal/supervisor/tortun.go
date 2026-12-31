@@ -73,10 +73,13 @@ func (s *Supervisor) launchTorTun(r *Running) {
 	s.torTunBusy = true
 	s.torTunPendingSlot = slot
 	s.torTunAbort.Store(false)
+	done := make(chan struct{})
+	s.torTunStartDone = done
 	iface := r.IfIndex
 	go func() {
 		st, err := s.buildTorTun(slot, addr, iface)
 		s.torTunResults <- torTunStartResult{state: st, vpnIfIndex: iface, err: err}
+		close(done)
 	}()
 }
 
@@ -156,13 +159,13 @@ func (s *Supervisor) buildTorTun(slot int, addr string, vpnIfIndex uint32) (*tor
 		ExpectedIPs: expected, SystemDNS: built.AdapterDNS(), TunnelName: "tor-tun", Slot: slot,
 		StartedAt: time.Now(),
 	}
-	ifIndex, err := s.waitForInterface(run, 25*time.Second)
+	ifIndex, err := s.waitForInterfaceAbort(run, 25*time.Second, &s.torTunAbort)
 	if err != nil {
-		go func() { _ = s.engine.StopTunnel(handle) }()
+		_ = s.engine.StopTunnel(handle)
 		return nil, err
 	}
 	if s.torTunAbort.Load() {
-		go func() { _ = s.engine.StopTunnel(handle) }()
+		_ = s.engine.StopTunnel(handle)
 		return nil, errTorTunCanceled
 	}
 	ops := []platform.NetOp{
@@ -177,8 +180,16 @@ func (s *Supervisor) buildTorTun(slot int, addr string, vpnIfIndex uint32) (*tor
 			platform.RemoveRoute("0.0.0.0/0", ifIndex, "0.0.0.0"),
 			platform.RemoveRoute("::/0", ifIndex, "::"),
 		})
-		go func() { _ = s.engine.StopTunnel(handle) }()
+		_ = s.engine.StopTunnel(handle)
 		return nil, fmt.Errorf("маршруты Tor TUN: %w", err)
+	}
+	if s.torTunAbort.Load() {
+		_ = platform.RunNetOps([]platform.NetOp{
+			platform.RemoveRoute("0.0.0.0/0", ifIndex, "0.0.0.0"),
+			platform.RemoveRoute("::/0", ifIndex, "::"),
+		})
+		_ = s.engine.StopTunnel(handle)
+		return nil, errTorTunCanceled
 	}
 	return &torTunState{handle: handle, alias: built.InterfaceName, ifIndex: ifIndex, slot: slot}, nil
 }
@@ -188,6 +199,7 @@ func (s *Supervisor) buildTorTun(slot int, addr string, vpnIfIndex uint32) (*tor
 func (s *Supervisor) handleTorTunResult(res torTunStartResult) {
 	s.torTunBusy = false
 	s.torTunPendingSlot = 0
+	s.torTunStartDone = nil
 	if res.err != nil {
 		if !errors.Is(res.err, errTorTunCanceled) {
 			s.log("warn", "Tor TUN: "+res.err.Error())
@@ -196,7 +208,7 @@ func (s *Supervisor) handleTorTunResult(res torTunStartResult) {
 	}
 	accepted := false
 	var r *Running
-	if s.settings.TorEnabled && s.torTun == nil {
+	if s.settings.TorEnabled && s.torTun == nil && !s.torTunAbort.Load() {
 		if want, rr := s.torWanted(); want && rr != nil && rr.IfIndex == res.vpnIfIndex {
 			accepted = true
 			r = rr
@@ -215,6 +227,25 @@ func (s *Supervisor) handleTorTunResult(res torTunStartResult) {
 	s.refreshView()
 }
 
+// stopTunnelWait останавливает движок и ждёт завершения не дольше wait.
+// Закрытие Xray TUN нужно завершить до остановки следующего туннеля: Xray
+// подменяет net.DefaultResolver на весь процесс и восстанавливает его в
+// порядке, обратном запуску.
+func (s *Supervisor) stopTunnelWait(h *engine.Handle, wait time.Duration) {
+	if h == nil {
+		return
+	}
+	done := make(chan struct{})
+	go func() {
+		_ = s.engine.StopTunnel(h)
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(wait):
+	}
+}
+
 // discardTorTun снимает маршруты и останавливает TUN-интерфейс, который не
 // был принят в работу (Tor выключили или VPN сменился во время запуска).
 func (s *Supervisor) discardTorTun(st *torTunState) {
@@ -225,12 +256,29 @@ func (s *Supervisor) discardTorTun(st *torTunState) {
 		platform.RemoveRoute("0.0.0.0/0", st.ifIndex, "0.0.0.0"),
 		platform.RemoveRoute("::/0", st.ifIndex, "::"),
 	})
-	handle := st.handle
-	go func() { _ = s.engine.StopTunnel(handle) }()
+	s.stopTunnelWait(st.handle, 3*time.Second)
 }
 
 func (s *Supervisor) stopTorTun() {
 	s.torTunAbort.Store(true)
+	// Если TUN ещё запускается в фоне, дожидаемся его отмены и закрытия,
+	// чтобы интерфейс и подменённый резолвер не остались после остановки.
+	if s.torTunBusy && s.torTunStartDone != nil {
+		select {
+		case <-s.torTunStartDone:
+		case <-time.After(3 * time.Second):
+		}
+		if s.torTunBusy {
+			select {
+			case res := <-s.torTunResults:
+				s.torTunBusy = false
+				s.torTunPendingSlot = 0
+				s.torTunStartDone = nil
+				s.discardTorTun(res.state)
+			default:
+			}
+		}
+	}
 	tun := s.torTun
 	if tun == nil {
 		return
@@ -240,8 +288,7 @@ func (s *Supervisor) stopTorTun() {
 		platform.RemoveRoute("0.0.0.0/0", tun.ifIndex, "0.0.0.0"),
 		platform.RemoveRoute("::/0", tun.ifIndex, "::"),
 	})
-	handle := tun.handle
-	go func() { _ = s.engine.StopTunnel(handle) }()
+	s.stopTunnelWait(tun.handle, 3*time.Second)
 	s.log("info", "Tor: прозрачный режим выключен")
 }
 

@@ -1,6 +1,7 @@
 package supervisor
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -8,6 +9,7 @@ import (
 	"os"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"krilvox/internal/model"
@@ -293,8 +295,15 @@ func (s *Supervisor) rollbackRun(id string) {
 }
 
 func (s *Supervisor) waitForInterface(r *Running, timeout time.Duration) (uint32, error) {
+	return s.waitForInterfaceAbort(r, timeout, nil)
+}
+
+func (s *Supervisor) waitForInterfaceAbort(r *Running, timeout time.Duration, abort *atomic.Bool) (uint32, error) {
 	start := time.Now()
 	for {
+		if abort != nil && abort.Load() {
+			return 0, errTorTunCanceled
+		}
 		if !s.engine.Alive(r.Handle) {
 			return 0, fmt.Errorf("движок %s остановился, не создав интерфейс %s", r.Engine.Label(), r.Alias)
 		}
@@ -339,12 +348,14 @@ func (s *Supervisor) resolveEndpoints(p *profiles.Loaded) ([]netip.Addr, error) 
 			ips = append(ips, addr)
 			continue
 		}
-		res, err := net.LookupIP(h.Host)
+		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+		res, err := directResolver.LookupIPAddr(ctx, h.Host)
+		cancel()
 		if err != nil || len(res) == 0 {
 			return nil, fmt.Errorf("не удалось разрешить сервер %s:%d: %v", h.Host, h.Port, err)
 		}
-		for _, ip := range res {
-			if addr, ok := netip.AddrFromSlice(ip); ok {
+		for _, r := range res {
+			if addr, ok := netip.AddrFromSlice(r.IP); ok {
 				ips = append(ips, addr.Unmap())
 			}
 		}
@@ -744,6 +755,12 @@ func (s *Supervisor) disconnectProfile(id string) {
 	s.refreshView()
 	r := s.running[id]
 	if r != nil {
+		// Tor TUN (тоже Xray) обязан закрыться до VPN-туннеля: Xray
+		// восстанавливает подменённый net.DefaultResolver в порядке,
+		// обратном запуску.
+		if s.plan.PrimaryV4 == id && s.torTun != nil {
+			s.stopTor("остановлен: VPN отключается")
+		}
 		if err := s.engine.StopTunnel(r.Handle); err != nil {
 			s.log("warn", fmt.Sprintf("остановка движка: %v", err))
 		}
@@ -831,6 +848,9 @@ func (s *Supervisor) healthTick() {
 			continue
 		}
 		delete(s.missingTicks, id)
+		if s.plan.PrimaryV4 == id && s.torTun != nil {
+			s.stopTor("остановлен: VPN остановился")
+		}
 		_ = s.engine.StopTunnel(r.Handle)
 		delete(s.running, id)
 		if s.connectedWant[id] {

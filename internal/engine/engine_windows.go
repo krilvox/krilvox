@@ -266,6 +266,8 @@ func stopService(name string, wait time.Duration) error {
 // preloadWintun загружает wintun.dll из каталога движков в процесс Krilvox:
 // встроенный Xray-core создаёт TUN через Wintun и ищет DLL по имени.
 func (m *Manager) preloadWintun() error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	if _, ok := m.wintunHandle.(*windows.DLL); ok {
 		return nil
 	}

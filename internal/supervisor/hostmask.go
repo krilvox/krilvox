@@ -15,8 +15,14 @@ import (
 
 type ipLookupFunc func(ctx context.Context, host string) ([]net.IPAddr, error)
 
+// directResolver не использует net.DefaultResolver: встроенный Xray TUN
+// подменяет его для всего процесса на время работы. Если порядок остановки
+// туннелей нарушится, глобальный резолвер может остаться с dialer'ом,
+// привязанным к уже удалённому интерфейсу, и любой Lookup через него виснет.
+var directResolver = &net.Resolver{PreferGo: true}
+
 func lookupIPAddr(ctx context.Context, host string) ([]net.IPAddr, error) {
-	return net.DefaultResolver.LookupIPAddr(ctx, host)
+	return directResolver.LookupIPAddr(ctx, host)
 }
 
 // resolveHostMasks превращает маски хостов в IP-префиксы (/32 и /128) через DNS.

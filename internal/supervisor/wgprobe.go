@@ -130,7 +130,7 @@ func probePeerEndpoint(cfg *wgcfg.Config) (*wgcfg.Peer, string, error) {
 		host := peer.Endpoint.Host
 		if ip, err := netip.ParseAddr(host); err != nil {
 			ctx, cancel := context.WithTimeout(context.Background(), 1200*time.Millisecond)
-			addrs, lerr := net.DefaultResolver.LookupIP(ctx, "ip", host)
+			addrs, lerr := directResolver.LookupIP(ctx, "ip", host)
 			cancel()
 			if lerr != nil || len(addrs) == 0 {
 				continue
