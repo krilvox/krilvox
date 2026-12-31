@@ -316,6 +316,25 @@ func (s *Supervisor) SetAutoStart(enabled bool) {
 	})
 }
 
+// RefreshTor перезапускает встроенный Tor, чтобы построить новые цепочки.
+func (s *Supervisor) RefreshTor() {
+	s.do(func() {
+		want, _ := s.torWanted()
+		if !s.settings.TorEnabled || !want {
+			s.refreshView()
+			return
+		}
+		s.log("info", "обновление цепочек Tor")
+		if err := s.tor.Refresh(); err != nil {
+			s.log("warn", "Tor: "+err.Error())
+			s.toast("warning", "Tor: "+err.Error())
+		}
+		s.torLastTry = time.Time{}
+		s.torReadyLogged = false
+		s.refreshView()
+	})
+}
+
 // SetTorEnabled включает или выключает встроенный Tor-прокси.
 func (s *Supervisor) SetTorEnabled(enabled bool) {
 	s.do(func() {

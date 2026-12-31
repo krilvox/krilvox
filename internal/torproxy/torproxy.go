@@ -13,6 +13,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -53,6 +54,18 @@ type Manager struct {
 
 	logMu sync.Mutex
 	log   *os.File
+}
+
+// CircuitHop — узел цепочки Tor.
+type CircuitHop struct {
+	Name string `json:"name"`
+	IP   string `json:"ip"`
+}
+
+// Circuit — построенная цепочка guard → middle → exit.
+type Circuit struct {
+	ID   int          `json:"id"`
+	Hops []CircuitHop `json:"hops"`
 }
 
 // AppPaths — минимальный набор путей, нужный Tor (журнал, состояние).
@@ -146,6 +159,39 @@ func (m *Manager) Stop() {
 	}
 }
 
+// Circuits возвращает список построенных цепочек Tor.
+func (m *Manager) Circuits() []Circuit {
+	m.mu.Lock()
+	r := m.run
+	m.mu.Unlock()
+	if r == nil {
+		return nil
+	}
+	r.mu.Lock()
+	b := r.builder
+	r.mu.Unlock()
+	if b == nil {
+		return nil
+	}
+	return b.circuits()
+}
+
+// Refresh перезапускает Tor с тем же адресом и кэшем консенсуса, чтобы
+// построить новые цепочки. Гарды сохраняются в каталоге состояния.
+func (m *Manager) Refresh() error {
+	addr := m.Addr
+	if addr == "" {
+		m.mu.Lock()
+		addr = m.addr
+		m.mu.Unlock()
+	}
+	m.Stop()
+	if addr != "" {
+		m.Addr = addr
+	}
+	return m.Start()
+}
+
 // ClearError сбрасывает последнюю ошибку запуска.
 func (m *Manager) ClearError() {
 	m.mu.Lock()
@@ -184,6 +230,7 @@ type torRun struct {
 	listener net.Listener
 	proxy    *socks.Server
 	pool     *circpool.Pool
+	builder  *builder
 	closed   bool
 	once     sync.Once
 }
@@ -225,6 +272,9 @@ func (r *torRun) main(m *Manager) {
 	cache := &directory.Cache{Dir: r.stateDir}
 	b := &builder{guards: pathselect.Guards{Dir: r.stateDir}}
 	b.guards.Dir = r.stateDir
+	r.mu.Lock()
+	r.builder = b
+	r.mu.Unlock()
 	b.links.OnSilent = func(relay link.Relay, opened time.Time) { b.guards.Silent(relay.Identity, relay.Addr, opened) }
 	consensus, err := loadConsensus(cache, r.cancel)
 	if err != nil {
@@ -317,6 +367,10 @@ type builder struct {
 	consensus *directory.Consensus
 	guards    pathselect.Guards
 	links     link.Links
+
+	cmu    sync.Mutex
+	nextID int
+	active map[*circuit.Circuit]Circuit
 }
 
 func (b *builder) currentConsensus() *directory.Consensus {
@@ -377,6 +431,7 @@ func (b *builder) BuildExit(port uint16) (*circuit.Circuit, io.Closer, func(uint
 		return nil, nil, nil, err
 	}
 	closer := closerFunc(func() error {
+		b.unregister(circ)
 		defer share.Release()
 		return circ.Destroy()
 	})
@@ -391,6 +446,7 @@ func (b *builder) BuildExit(port uint16) (*circuit.Circuit, io.Closer, func(uint
 		}
 	}
 	circ.StartReadLoop()
+	b.register(circ, []*directory.Relay{guard.Relay, middle, exit})
 	allows := func(other uint16) bool {
 		return port != 0 && other == port || pathselect.SuitsPort(exit, other)
 	}
@@ -418,6 +474,40 @@ func (b *builder) connect(guard *pathselect.FirstHop) (*circuit.Circuit, *link.S
 	}
 	share.Created()
 	return circ, share, nil
+}
+
+func (b *builder) register(c *circuit.Circuit, relays []*directory.Relay) {
+	hops := make([]CircuitHop, 0, len(relays))
+	for _, rel := range relays {
+		if rel == nil {
+			continue
+		}
+		hops = append(hops, CircuitHop{Name: rel.Nickname, IP: rel.Address})
+	}
+	b.cmu.Lock()
+	if b.active == nil {
+		b.active = map[*circuit.Circuit]Circuit{}
+	}
+	b.nextID++
+	b.active[c] = Circuit{ID: b.nextID, Hops: hops}
+	b.cmu.Unlock()
+}
+
+func (b *builder) unregister(c *circuit.Circuit) {
+	b.cmu.Lock()
+	delete(b.active, c)
+	b.cmu.Unlock()
+}
+
+func (b *builder) circuits() []Circuit {
+	b.cmu.Lock()
+	out := make([]Circuit, 0, len(b.active))
+	for _, c := range b.active {
+		out = append(out, c)
+	}
+	b.cmu.Unlock()
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out
 }
 
 func relayInfo(relay *directory.Relay) *descriptor.RelayInfo {

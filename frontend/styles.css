@@ -743,6 +743,13 @@ input[type="text"], input[type="password"], textarea, .editable {
 .tor-toggle.on .tor-knob { transform: translateX(16px); background: #fff; }
 .tor-head .tor-status { margin-left: auto; }
 .tor-head .tor-toggle { margin-left: 8px; }
+.tor-chains-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 4px; }
+.tor-chains { display: flex; flex-direction: column; gap: 4px; }
+.tor-chain { display: flex; align-items: center; gap: 8px; font-size: 11.5px; min-width: 0; }
+.tor-chain-num { color: var(--faint); font-variant-numeric: tabular-nums; flex: 0 0 auto; }
+.tor-chain-hops { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; min-width: 0; }
+.tor-hop { color: var(--muted); white-space: nowrap; }
+.tor-arrow { color: var(--faint); }
 
 /* Карточка скорости */
 .eyebrow { font-size: 10.5px; font-weight: 700; letter-spacing: 1.1px; text-transform: uppercase; color: var(--muted); }

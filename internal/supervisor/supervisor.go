@@ -750,6 +750,7 @@ func (s *Supervisor) refreshView() {
 	s.state.TorReady = torReady
 	s.state.TorAddr = torAddr
 	s.state.TorError = torErr
+	s.state.TorCircuits = s.torCircuitViews()
 	s.state.Admin = s.lastSnapshot.Admin
 	s.state.Supported = platform.IsSupported()
 	s.state.Engines = s.engineViews()
@@ -911,5 +912,21 @@ func sortedKeysSet(m map[string]bool) []string {
 		out = append(out, k)
 	}
 	sort.Strings(out)
+	return out
+}
+
+func (s *Supervisor) torCircuitViews() []model.TorCircuitView {
+	circs := s.tor.Circuits()
+	if len(circs) == 0 {
+		return nil
+	}
+	out := make([]model.TorCircuitView, 0, len(circs))
+	for _, c := range circs {
+		hops := make([]model.TorCircuitHop, 0, len(c.Hops))
+		for _, h := range c.Hops {
+			hops = append(hops, model.TorCircuitHop{Name: h.Name, IP: h.IP})
+		}
+		out = append(out, model.TorCircuitView{ID: c.ID, Hops: hops})
+	}
 	return out
 }

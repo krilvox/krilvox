@@ -4,7 +4,7 @@ package model
 import "strings"
 
 // AppVersion — версия приложения (синхронизируется с тегом релиза).
-const AppVersion = "0.6.1"
+const AppVersion = "0.6.2"
 
 type EngineKind string
 
@@ -187,6 +187,16 @@ type Toast struct {
 	Text string `json:"text"`
 }
 
+type TorCircuitHop struct {
+	Name string `json:"name"`
+	IP   string `json:"ip"`
+}
+
+type TorCircuitView struct {
+	ID   int             `json:"id"`
+	Hops []TorCircuitHop `json:"hops"`
+}
+
 type WslStatus struct {
 	Present          bool     `json:"present"`
 	Adapter          string   `json:"adapter"`
@@ -228,6 +238,7 @@ type BackendState struct {
 	TorReady            bool               `json:"torReady"`
 	TorAddr             string             `json:"torAddr"`
 	TorError            string             `json:"torError"`
+	TorCircuits         []TorCircuitView   `json:"torCircuits"`
 	Wsl                 WslStatus          `json:"wsl"`
 	Engines             []EngineView       `json:"engines"`
 	ManifestURL         string             `json:"manifestUrl"`

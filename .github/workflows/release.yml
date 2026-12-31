@@ -8,9 +8,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Release version without the v prefix (for example 0.6.1)'
+        description: 'Release version without the v prefix (for example 0.6.2)'
         required: true
-        default: '0.6.1'
+        default: '0.6.2'
 
 permissions:
   contents: read
@@ -65,7 +65,7 @@ jobs:
         shell: pwsh
         run: |
           $version = "${{ github.ref_type == 'tag' && github.ref_name || inputs.version }}".TrimStart("v")
-          if ([string]::IsNullOrEmpty($version)) { $version = "0.6.1" }
+          if ([string]::IsNullOrEmpty($version)) { $version = "0.6.2" }
           $makensis = "C:\Program Files (x86)\NSIS\makensis.exe"
           if (-not (Test-Path $makensis)) {
             choco install nsis -y --no-progress
@@ -103,7 +103,7 @@ jobs:
           set -euo pipefail
           VERSION="${{ github.ref_type == 'tag' && github.ref_name || inputs.version }}"
           VERSION="${VERSION#v}"
-          if [ -z "$VERSION" ]; then VERSION="0.6.1"; fi
+          if [ -z "$VERSION" ]; then VERSION="0.6.2"; fi
           cp dist/Krilvox-linux-amd64/Krilvox "dist/Krilvox-${VERSION}-linux-amd64"
           chmod +x "dist/Krilvox-${VERSION}-linux-amd64"
       - uses: actions/upload-artifact@v4
@@ -126,7 +126,7 @@ jobs:
           set -euo pipefail
           VERSION="${{ github.ref_type == 'tag' && github.ref_name || inputs.version }}"
           VERSION="${VERSION#v}"
-          if [ -z "$VERSION" ]; then VERSION="0.6.1"; fi
+          if [ -z "$VERSION" ]; then VERSION="0.6.2"; fi
 
           mkdir -p build/icon.iconset
           mk() { sips -z "$1" "$1" assets/krilvox.png --out "build/icon.iconset/$2" >/dev/null; }
@@ -201,7 +201,7 @@ jobs:
           set -euo pipefail
           VERSION="${{ github.ref_type == 'tag' && github.ref_name || inputs.version }}"
           VERSION="${VERSION#v}"
-          if [ -z "$VERSION" ]; then VERSION="0.6.1"; fi
+          if [ -z "$VERSION" ]; then VERSION="0.6.2"; fi
           TAG="v${VERSION}"
           cat > notes.md <<EOF
           ## Krilvox ${VERSION}
@@ -220,6 +220,8 @@ jobs:
                     - Tor SOCKS5 uses custom port 19050 (next free port in 19050–19069 if busy) and is controlled by an on/off switch.
 
           - The Tor card and toggle are shown only while a full-device VPN (0.0.0.0/0) is active; split-tunnel profiles that cover only subnets no longer offer Tor.
+
+          - The Tor card now shows the built circuits (guard → middle → exit) and has a "Refresh circuits" button that rebuilds them; the relay list updates automatically.
 
           ### Downloads
           - **Windows (x64)** — installer \`Krilvox-${VERSION}-win64-setup.exe\`: Install to Program Files, shortcuts and uninstaller included; Xray, wintun and Xray-core are embedded in the binary.
@@ -258,7 +260,7 @@ jobs:
           set -euo pipefail
           VERSION="${{ github.ref_type == 'tag' && github.ref_name || inputs.version }}"
           VERSION="${VERSION#v}"
-          if [ -z "$VERSION" ]; then VERSION="0.6.1"; fi
+          if [ -z "$VERSION" ]; then VERSION="0.6.2"; fi
           TAG="v${VERSION}"
           cd artifacts
           ls -la

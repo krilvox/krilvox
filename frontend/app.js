@@ -679,8 +679,17 @@ function torCard() {
     body = `<div class="hint">${esc(t("tor.startingHint"))}</div>`;
   } else {
     status = `<span class="tor-status on"><i class="live-dot on"></i>${esc(t("tor.active"))}</span>`;
+    const chains = (state.torCircuits || []).map((c) => {
+      const hops = (c.hops || []).map((h) => `<span class="tor-hop" title="${esc(h.ip)}">${esc(h.name || h.ip)}</span>`).join(`<span class="tor-arrow">→</span>`);
+      return `<div class="tor-chain"><span class="tor-chain-num">#${esc(c.id)}</span><span class="tor-chain-hops">${hops}</span></div>`;
+    }).join("");
     body = `<div class="tor-row"><span>${esc(t("tor.socks"))}</span><b class="mono">${esc(addr)}</b></div>
-      <div class="hint">${esc(t("tor.hint", { addr }))}</div>`;
+      <div class="hint">${esc(t("tor.hint", { addr }))}</div>
+      <div class="tor-chains-head">
+        <span class="eyebrow">${esc(t("tor.chains"))}</span>
+        <button class="btn small ghost" data-action="refresh-tor">${esc(t("tor.refreshChains"))}</button>
+      </div>
+      <div class="tor-chains">${chains || `<div class="hint">${esc(t("tor.noChains"))}</div>`}</div>`;
   }
   return `<section class="card tor-card">
     <div class="tor-head">
@@ -1059,6 +1068,7 @@ function detailsSignature(p) {
     latencyMs: p.latencyMs || 0,
     torAvailable: torAvailable(), torEnabled: !!state.torEnabled, torActive: !!state.torActive, torReady: !!state.torReady,
     torAddr: state.torAddr || "", torError: state.torError || "",
+    torCircuits: (state.torCircuits || []).map((c) => c.id + ":" + (c.hops || []).map((h) => h.name + "/" + h.ip).join("-")).join("|"),
     theme: prefs.theme, lang: uiLang,
   });
 }
@@ -1900,6 +1910,9 @@ async function doAction(action, value, el) {
     }
     case "toggle-tor":
       call("SetTorEnabled", !state.torEnabled);
+      break;
+    case "refresh-tor":
+      call("RefreshTor");
       break;
     case "open-speedtest":
       openModal({ type: "speedtest" });

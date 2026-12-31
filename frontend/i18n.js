@@ -236,6 +236,9 @@ export const I18N = {
     "tor.socks": "SOCKS5 (TCP)",
     "tor.hint": "Укажите {addr} в приложении — трафик Tor идёт только через VPN и без VPN не работает.",
     "tor.error": "Tor не запущен",
+    "tor.chains": "Цепочки",
+    "tor.refreshChains": "Обновить цепочки",
+    "tor.noChains": "Цепочки ещё строятся…",
 
     "about.title": "О программе",
     "about.version": "Версия {v}",
@@ -541,6 +544,9 @@ export const I18N = {
     "tor.socks": "SOCKS5 (TCP)",
     "tor.hint": "Point an app at {addr} — Tor traffic goes only through the VPN and stops without it.",
     "tor.error": "Tor is not running",
+    "tor.chains": "Circuits",
+    "tor.refreshChains": "Refresh circuits",
+    "tor.noChains": "Circuits are still being built…",
 
     "about.title": "About",
     "about.version": "Version {v}",

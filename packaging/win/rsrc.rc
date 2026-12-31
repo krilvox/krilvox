@@ -14,11 +14,11 @@ BEGIN
     BEGIN
       VALUE "CompanyName", "Krilvox"
       VALUE "FileDescription", "Krilvox"
-      VALUE "FileVersion", "0.6.1"
+      VALUE "FileVersion", "0.6.2"
       VALUE "InternalName", "Krilvox"
       VALUE "OriginalFilename", "Krilvox.exe"
       VALUE "ProductName", "Krilvox"
-      VALUE "ProductVersion", "0.6.1"
+      VALUE "ProductVersion", "0.6.2"
     END
   END
   BLOCK "VarFileInfo"
