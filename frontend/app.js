@@ -679,11 +679,12 @@ function torCard() {
     body = `<div class="hint">${esc(t("tor.startingHint"))}</div>`;
   } else {
     status = `<span class="tor-status on"><i class="live-dot on"></i>${esc(t("tor.active"))}</span>`;
+    const tunErr = state.torTunError ? `<div class="hint err">${esc(locBackend(state.torTunError))}</div>` : "";
     const chains = (state.torCircuits || []).map((c) => {
       const hops = (c.hops || []).map((h) => `<span class="tor-hop" title="${esc(h.ip)}">${esc(h.name || h.ip)}</span>`).join(`<span class="tor-arrow">→</span>`);
       return `<div class="tor-chain"><span class="tor-chain-num">#${esc(c.id)}</span><span class="tor-chain-hops">${hops}</span></div>`;
     }).join("");
-    body = `<div class="tor-row"><span>${esc(t("tor.socks"))}</span><span class="tor-addr"><b class="mono">${esc(addr)}</b><button class="btn small ghost" data-action="copy-tor-addr">${esc(t("tor.copy"))}</button></span></div>
+    body = `${tunErr}<div class="tor-row"><span>${esc(t("tor.socks"))}</span><span class="tor-addr"><b class="mono">${esc(addr)}</b><button class="btn small ghost" data-action="copy-tor-addr">${esc(t("tor.copy"))}</button></span></div>
       <div class="hint">${esc(t("tor.hint", { addr }))}</div>
       <div class="tor-chains-head">
         <span class="eyebrow">${esc(t("tor.chains"))}</span>
@@ -1067,7 +1068,7 @@ function detailsSignature(p) {
     endpoints: p.endpoints, socksPort: p.socksPort, tunnelName: p.tunnelName, awgVersionHint: p.awgVersionHint,
     latencyMs: p.latencyMs || 0,
     torAvailable: torAvailable(), torEnabled: !!state.torEnabled, torActive: !!state.torActive, torReady: !!state.torReady,
-    torAddr: state.torAddr || "", torError: state.torError || "",
+    torAddr: state.torAddr || "", torError: state.torError || "", torTunError: state.torTunError || "", torTransparent: !!state.torTransparent,
     torCircuits: (state.torCircuits || []).map((c) => c.id + ":" + (c.hops || []).map((h) => h.name + "/" + h.ip).join("-")).join("|"),
     theme: prefs.theme, lang: uiLang,
   });

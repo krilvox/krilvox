@@ -99,6 +99,7 @@ type Supervisor struct {
 	torTunLastTry     time.Time
 	torReadyLogged    bool
 	torTun            *torTunState
+	torTunError       string
 	torTunBusy        bool
 	torTunPendingSlot int
 	torTunAbort       atomic.Bool
@@ -826,6 +827,7 @@ func (s *Supervisor) refreshView() {
 	s.state.TorError = torErr
 	s.state.TorCircuits = s.torCircuitViews()
 	s.state.TorTransparent = s.torTun != nil
+	s.state.TorTunError = s.torTunError
 	s.state.Admin = s.lastSnapshot.Admin
 	s.state.Supported = platform.IsSupported()
 	s.state.Engines = s.engineViews()

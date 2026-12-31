@@ -83,6 +83,41 @@ func (s *Supervisor) launchTorTun(r *Running) {
 	}()
 }
 
+// torTunRuntime собирает конфиг Xray для прозрачного Tor: TUN-инбаунд с
+// маршрутом по умолчанию в локальный SOCKS5 Tor. Формат outbound'а socks —
+// плоский (address/port прямо в settings): вложенный settings.servers в
+// текущем Xray-core удалён и приводит к ошибке разбора конфига.
+func torTunRuntime(port, slot, socksPort int) (*xraycfg.Runtime, error) {
+	cfg := map[string]any{
+		"log": map[string]any{"loglevel": "warning"},
+		"dns": map[string]any{"servers": []any{"https://1.1.1.1/dns-query", "https://1.0.0.1/dns-query"}},
+		"outbounds": []any{
+			map[string]any{
+				"tag": "tor", "protocol": "socks",
+				"settings": map[string]any{"address": "127.0.0.1", "port": port},
+			},
+		},
+	}
+	built, err := xraycfg.BuildRuntime(cfg, slot, socksPort)
+	if err != nil {
+		return nil, fmt.Errorf("конфиг Tor TUN: %w", err)
+	}
+	// Исходящий Xray здесь — только локальный SOCKS5 Tor (127.0.0.1), поэтому
+	// привязка исходящих к интерфейсу по умолчанию не нужна и мешала бы loopback.
+	if arr, ok := built.Value["inbounds"].([]any); ok {
+		for _, it := range arr {
+			m, _ := it.(map[string]any)
+			if m == nil || m["protocol"] != "tun" {
+				continue
+			}
+			if st, ok := m["settings"].(map[string]any); ok {
+				delete(st, "autoOutboundsInterface")
+			}
+		}
+	}
+	return built, nil
+}
+
 // buildTorTun поднимает TUN-интерфейс через Xray-core, направляющий весь
 // системный трафик в локальный SOCKS5 встроенного Tor. Tor при этом остаётся
 // в VPN-туннеле: /32 маршруты к его guard/directory узлам идут через
@@ -103,34 +138,9 @@ func (s *Supervisor) buildTorTun(slot int, addr string, vpnIfIndex uint32) (*tor
 	if err != nil {
 		return nil, err
 	}
-	cfg := map[string]any{
-		"log": map[string]any{"loglevel": "warning"},
-		"dns": map[string]any{"servers": []any{"https://1.1.1.1/dns-query", "https://1.0.0.1/dns-query"}},
-		"outbounds": []any{
-			map[string]any{
-				"tag": "tor", "protocol": "socks",
-				"settings": map[string]any{"servers": []any{
-					map[string]any{"address": "127.0.0.1", "port": port},
-				}},
-			},
-		},
-	}
-	built, err := xraycfg.BuildRuntime(cfg, slot, socksPort)
+	built, err := torTunRuntime(port, slot, socksPort)
 	if err != nil {
-		return nil, fmt.Errorf("конфиг Tor TUN: %w", err)
-	}
-	// Исходящий Xray здесь — только локальный SOCKS5 Tor (127.0.0.1), поэтому
-	// привязка исходящих к интерфейсу по умолчанию не нужна и мешала бы loopback.
-	if arr, ok := built.Value["inbounds"].([]any); ok {
-		for _, it := range arr {
-			m, _ := it.(map[string]any)
-			if m == nil || m["protocol"] != "tun" {
-				continue
-			}
-			if st, ok := m["settings"].(map[string]any); ok {
-				delete(st, "autoOutboundsInterface")
-			}
-		}
+		return nil, err
 	}
 	pretty, err := xraycfg.MarshalPretty(built.Value)
 	if err != nil {
@@ -202,7 +212,9 @@ func (s *Supervisor) handleTorTunResult(res torTunStartResult) {
 	s.torTunStartDone = nil
 	if res.err != nil {
 		if !errors.Is(res.err, errTorTunCanceled) {
-			s.log("warn", "Tor TUN: "+res.err.Error())
+			s.torTunError = res.err.Error()
+			s.log("warn", "Tor TUN: "+s.torTunError)
+			s.refreshView()
 		}
 		return
 	}
@@ -219,6 +231,7 @@ func (s *Supervisor) handleTorTunResult(res torTunStartResult) {
 		return
 	}
 	s.torTun = res.state
+	s.torTunError = ""
 	name := r.ProfileID
 	if p, ok := s.findProfile(r.ProfileID); ok {
 		name = p.Meta.Name
@@ -261,6 +274,7 @@ func (s *Supervisor) discardTorTun(st *torTunState) {
 
 func (s *Supervisor) stopTorTun() {
 	s.torTunAbort.Store(true)
+	s.torTunError = ""
 	// Если TUN ещё запускается в фоне, дожидаемся его отмены и закрытия,
 	// чтобы интерфейс и подменённый резолвер не остались после остановки.
 	if s.torTunBusy && s.torTunStartDone != nil {
