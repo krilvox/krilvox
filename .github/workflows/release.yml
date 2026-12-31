@@ -8,9 +8,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Release version without the v prefix (for example 0.7.7)'
+        description: 'Release version without the v prefix (for example 1.0.0)'
         required: true
-        default: '0.7.7'
+        default: '1.0.0'
 
 permissions:
   contents: read
@@ -48,7 +48,7 @@ jobs:
           Expand-Archive xray.zip -DestinationPath xray-tmp -Force
           $dst = "dist/Krilvox-win64"
           New-Item -ItemType Directory -Force "$dst/engines/xray", "$dst/engines/awg" | Out-Null
-          # Xray-core встроен в Krilvox.exe как Go-модуль: внешний xray.exe не нужен.
+          # Xray-core встроен в Krilvox.exe: внешний xray.exe не нужен.
           Copy-Item xray-tmp/wintun.dll, xray-tmp/geoip.dat, xray-tmp/geosite.dat "$dst/engines/xray/"
           Copy-Item xray-tmp/wintun.dll "$dst/engines/awg/wintun.dll"
           New-Item -ItemType Directory -Force internal/embedded/files/xray, internal/embedded/files/awg | Out-Null
@@ -65,7 +65,7 @@ jobs:
         shell: pwsh
         run: |
           $version = "${{ github.ref_type == 'tag' && github.ref_name || inputs.version }}".TrimStart("v")
-          if ([string]::IsNullOrEmpty($version)) { $version = "0.7.7" }
+          if ([string]::IsNullOrEmpty($version)) { $version = "1.0.0" }
           $makensis = "C:\Program Files (x86)\NSIS\makensis.exe"
           if (-not (Test-Path $makensis)) {
             choco install nsis -y --no-progress
@@ -103,7 +103,7 @@ jobs:
           set -euo pipefail
           VERSION="${{ github.ref_type == 'tag' && github.ref_name || inputs.version }}"
           VERSION="${VERSION#v}"
-          if [ -z "$VERSION" ]; then VERSION="0.7.7"; fi
+          if [ -z "$VERSION" ]; then VERSION="1.0.0"; fi
           cp dist/Krilvox-linux-amd64/Krilvox "dist/Krilvox-${VERSION}-linux-amd64"
           chmod +x "dist/Krilvox-${VERSION}-linux-amd64"
       - uses: actions/upload-artifact@v4
@@ -126,7 +126,7 @@ jobs:
           set -euo pipefail
           VERSION="${{ github.ref_type == 'tag' && github.ref_name || inputs.version }}"
           VERSION="${VERSION#v}"
-          if [ -z "$VERSION" ]; then VERSION="0.7.7"; fi
+          if [ -z "$VERSION" ]; then VERSION="1.0.0"; fi
 
           mkdir -p build/icon.iconset
           mk() { sips -z "$1" "$1" assets/krilvox.png --out "build/icon.iconset/$2" >/dev/null; }
@@ -145,7 +145,7 @@ jobs:
           for ARCH in arm64 amd64; do
             OUT="build/$ARCH"
 
-            # Xray-core встроен в бинарник как Go-модуль, внешний xray не нужен
+            # Xray-core встроен в бинарник, внешний xray не нужен
             CGO_ENABLED=1 GOARCH="$ARCH" go build -tags production -ldflags "-s -w" -o "$OUT/Krilvox" .
 
             APP="$OUT/Krilvox.app"
@@ -201,54 +201,35 @@ jobs:
           set -euo pipefail
           VERSION="${{ github.ref_type == 'tag' && github.ref_name || inputs.version }}"
           VERSION="${VERSION#v}"
-          if [ -z "$VERSION" ]; then VERSION="0.7.7"; fi
+          if [ -z "$VERSION" ]; then VERSION="1.0.0"; fi
           TAG="v${VERSION}"
           cat > notes.md <<EOF
           ## Krilvox ${VERSION}
 
-          ### Changes
-          - Built-in Tor: when a VPN with full network coverage is connected, Krilvox automatically starts a local Tor SOCKS5 proxy on 127.0.0.1:19050 (or the next free port if busy). Tor runs strictly through the VPN: its traffic goes out the VPN interface only, physical adapters are blocked for tor.exe by firewall rules, and Tor stops as soon as the full-tunnel VPN goes down.
-          - Tor is now a pure Go engine built into Krilvox as a Go module (tor-go): no external tor.exe, no downloaded Tor bundle, and it starts only when the new Tor toggle on the Tor card is switched on. The proxy stops as soon as Tor is turned off or the full-tunnel VPN disconnects, and the card shows loading progress, errors and the actual SOCKS5 address.
-          - Tunnel routes are added and removed with the Windows routing API (the same mechanism the official WireGuard client uses), so split-tunnel networks such as 10.60.0.0/24 reliably reach the tunnel interface.
-          - After connecting, Krilvox verifies that the tunnel route is actually present in the system routing table; a missing route is restored automatically while connected.
-          - WireGuard/AmneziaWG connections verify a real handshake before reporting Connected, and background handshake probes no longer run concurrently with an active tunnel using the same key.
-          - Auto-restore after reboot/start now brings up all saved WG/AWG tunnels in parallel: engines start and handshakes are verified simultaneously, then routes are applied with one plan.
-          - The tunnel filter moved into an icon next to the search box: it opens a filter list and shows the number of filtered tunnels when a filter or search is active.
-          - Installer no longer prints garbled taskkill output during installation or uninstallation.
-          - Fixed full-tunnel route verification for WG/AWG profiles (0.0.0.0/0 was reported missing even though it was installed).
+          Krilvox — WireGuard, AmneziaWG 3.1, Xray and Tor in one Windows desktop client. · WireGuard, AmneziaWG 3.1, Xray и Tor в одном клиенте для Windows.
 
-                    - Tor SOCKS5 uses custom port 19050 (next free port in 19050–19069 if busy) and is controlled by an on/off switch.
+          ### English
+          - Unified client for **WireGuard**, **AmneziaWG 3.1** and **Xray** with one routing plan, priorities, split tunneling, host masks and kill switch.
+          - **Transparent Tor mode**: with a full-device VPN (\`0.0.0.0/0\`) connected and the Tor switch on, all system traffic goes VPN → Tor through a TUN interface; Tor's own relay connections stay pinned to the VPN interface. No proxy setup in apps is needed; the local SOCKS5 on \`127.0.0.1:19050\` (or the next free port) stays available.
+          - Tor circuits are shown with country flags and can be rebuilt with one click.
+          - Subscriptions (Happ / v2rayN / Clash), share links, config editor with syntax highlighting and live validation, route/DNS overrides.
+          - Traffic counters, speed chart, speed test that works on slow links, Russian/English UI, light/dark themes and accent colors.
+          - Self-update, auto-restore of tunnels after restart, clean exit with orphan cleanup, and hang watchdog diagnostics.
 
-          - The Tor card and toggle are shown only while a full-device VPN (0.0.0.0/0) is active; split-tunnel profiles that cover only subnets no longer offer Tor.
+          ### Русский
+          - Единый клиент для **WireGuard**, **AmneziaWG 3.1** и **Xray** с общим планом маршрутов, приоритетами, split-туннелями, масками хостов и kill switch.
+          - **Прозрачный режим Tor**: при подключённом полноценном VPN (\`0.0.0.0/0\`) и включённом тумблере Tor весь системный трафик идёт VPN → Tor через TUN-интерфейс; соединения самого Tor к узлам закреплены за VPN-интерфейсом. Настраивать прокси в приложениях не нужно; локальный SOCKS5 \`127.0.0.1:19050\` (или следующий свободный порт) остаётся доступен.
+          - Цепочки Tor показываются с флагами стран и перестраиваются одной кнопкой.
+          - Подписки (Happ / v2rayN / Clash), share-ссылки, редактор конфигов с подсветкой и проверкой, переопределение маршрутов/DNS.
+          - Счётчики трафика, график и тест скорости (работает на медленных каналах), интерфейс на русском и английском, светлая/тёмная темы и акценты.
+          - Самообновление, автовосстановление туннелей после перезапуска, чистый выход с уборкой «сирот» и watchdog-диагностика зависаний.
 
-          - The Tor card now shows the built circuits (guard → middle → exit) and has a "Refresh circuits" button that rebuilds them; the relay list updates automatically.
+          ### Downloads · Загрузки
+          - **Windows (x64)** — installer \`Krilvox-${VERSION}-win64-setup.exe\`: installs to Program Files, shortcuts and uninstaller included; engines are embedded. · установщик: ставит в Program Files, ярлыки и деинсталлятор; движки встроены.
+          - **Linux (x64)** — preview build: the network layer is Windows-only. · превью: сетевой слой только для Windows.
+          - **macOS (arm64, x64)** — preview build (\`.dmg\`): the network layer is Windows-only. · превью: сетевой слой только для Windows.
 
-          - Engines screen no longer shows "built-in" labels or paths; descriptions only explain what each engine does.
-
-
-          - Tor now works like a VPN instead of requiring proxy settings: while Tor is enabled and a full-device VPN is active, a TUN interface routes all system traffic through VPN → Tor. Tor's own guard and directory connections are pinned to the VPN interface with /32 routes, and the TUN and routes are torn down immediately when Tor or the VPN is turned off.
-
-          - Fixed the app freezing after using Tor: starting and stopping the transparent Tor TUN (waiting for the adapter, launching/stopping Xray-core) and shutting down the Tor engine now run off the main supervisor loop, so the UI stays responsive even if a tunnel or Tor shutdown is slow.
-
-          - Fixed the app hanging in the connecting state after Tor was used: the Tor TUN is now closed before the VPN tunnel (so Xray's process-wide DNS resolver override is restored in the right order), the supervisor resolves endpoints with its own time-bounded resolver instead of the process default, and PowerShell network operations have a timeout.
-
-          - Added a watchdog: if the supervisor loop stops responding for 45 seconds, it writes a hang dump (states, logs and goroutine stacks) to `C:\ProgramData\Krilvox\logs\hang.txt` and `C:\Users\Public\krilvox-hang.txt` to diagnose UI freezes.
-
-          - Fixed the UI freeze when Tor starts (the root cause of the "stuck on Connecting" issue): `torproxy.Manager.Start` re-locked its own mutex via `getRelayRoute()`, deadlocking the supervisor loop forever. The relay route is now read directly under the already-held lock.
-
-          - Fixed transparent Tor mode not starting: the TUN router config used the removed legacy `settings.servers` format for the local SOCKS5 outbound, so Xray rejected it and Tor stayed a local proxy only. The outbound now uses the flat `settings` format, and Tor TUN start errors are shown in the Tor card.
-
-          - Tor circuit hops now show country flags (embedded DB-IP Lite GeoIP table, CC BY 4.0).
-          - Speed test upload no longer fails on slow links (e.g. through Tor): a shorter 4 MB payload and partial-progress measurement instead of a 14 s hard timeout error.
-
-          - Removed all "Go / golang" mentions from the app UI, engine descriptions and startup log.
-
-          ### Downloads
-          - **Windows (x64)** — installer \`Krilvox-${VERSION}-win64-setup.exe\`: Install to Program Files, shortcuts and uninstaller included; Xray, wintun and Xray-core are embedded in the binary.
-          - **Linux (x64)** — preview build: the network layer (tunnels, routes, kill switch) is Windows-only.
-          - **macOS (arm64, x64)** — preview build (\`.dmg\`): the network layer is Windows-only.
-
-          Checksums are in \`SHA256SUMS.txt\`.
+          Checksums are in \`SHA256SUMS.txt\`. · Контрольные суммы — в \`SHA256SUMS.txt\`.
           EOF
           if gh release view "$TAG" >/dev/null 2>&1; then
             # убираем устаревшие ассеты, которых нет в новой сборке
@@ -280,7 +261,7 @@ jobs:
           set -euo pipefail
           VERSION="${{ github.ref_type == 'tag' && github.ref_name || inputs.version }}"
           VERSION="${VERSION#v}"
-          if [ -z "$VERSION" ]; then VERSION="0.7.7"; fi
+          if [ -z "$VERSION" ]; then VERSION="1.0.0"; fi
           TAG="v${VERSION}"
           cd artifacts
           ls -la

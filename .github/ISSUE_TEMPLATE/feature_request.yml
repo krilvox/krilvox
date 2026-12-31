@@ -1,0 +1,24 @@
+name: Feature request · Предложение
+description: Suggest an improvement · Предложить улучшение
+title: "[Feature] "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or idea · Проблема или идея
+      description: What should Krilvox do better? · Что Krilvox должен делать лучше?
+    validations:
+      required: true
+  - type: textarea
+    id: solution
+    attributes:
+      label: Proposed solution · Предлагаемое решение
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives · Альтернативы
+  - type: markdown
+    attributes:
+      value: |
+        Please describe UI changes in Russian and English. · Опиши изменения интерфейса на русском и английском.

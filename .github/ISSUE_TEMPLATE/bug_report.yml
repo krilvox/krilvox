@@ -1,0 +1,65 @@
+name: Bug report · Ошибка
+description: Report a problem with Krilvox · Сообщить о проблеме в Krilvox
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please fill in as much as possible. Logs from `%ProgramData%\Krilvox\logs\` help a lot (remove private keys!).
+        Пожалуйста, опиши подробнее. Логи из `%ProgramData%\Krilvox\logs\` очень помогают (убери приватные ключи!).
+  - type: input
+    id: version
+    attributes:
+      label: Krilvox version · Версия Krilvox
+      placeholder: "1.0.0"
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows version · Версия Windows
+      placeholder: "Windows 11 24H2"
+    validations:
+      required: true
+  - type: dropdown
+    id: engine
+    attributes:
+      label: Engine / feature · Движок / функция
+      multiple: true
+      options:
+        - WireGuard
+        - AmneziaWG
+        - Xray
+        - Tor
+        - Subscriptions
+        - Installer / Update
+        - UI
+        - Other
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce · Шаги воспроизведения
+      placeholder: |
+        1. Connect ...
+        2. Enable ...
+        3. ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected result · Ожидаемый результат
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual result · Фактический результат
+      description: Screenshots and log lines can be pasted here · Сюда можно вставить скриншоты и строки лога
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs · Логи
+      description: "krilvox.log, tunnel-*.log, tor.log, hang.txt — without private keys · без приватных ключей"
+      render: text
