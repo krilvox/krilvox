@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"krilvox/internal/applog"
 	"krilvox/internal/engine"
 	"krilvox/internal/model"
 	"krilvox/internal/platform"
@@ -27,7 +28,12 @@ func (s *Supervisor) CheckUpdates() {
 		s.state.UpdateStatus = "Проверка манифеста обновлений…"
 		s.publish()
 		go func() {
-			manifest, err := updater.FetchManifest(urlStr)
+			var manifest *updater.Manifest
+			err := applog.Run("updates.manifest", func() error {
+				var err error
+				manifest, err = updater.FetchManifest(urlStr)
+				return err
+			})
 			s.do(func() { s.finishCheckUpdates(manifest, err) })
 		}()
 	})
@@ -106,12 +112,15 @@ func (s *Supervisor) InstallUpdate(component string) {
 		r := *rel
 		go func() {
 			tmp := filepath.Join(os.TempDir(), fmt.Sprintf("krilvox-%s-%s.zip", component, r.Version))
-			err := updater.DownloadFile(r.URL, tmp)
 			var inst updater.InstalledEngine
-			if err == nil {
-				inst, err = updater.InstallArchive(s.paths, component, tmp, r.SHA256, r.Version)
-				_ = os.Remove(tmp)
-			}
+			err := applog.Run("updates.install", func() error {
+				err := updater.DownloadFile(r.URL, tmp)
+				if err == nil {
+					inst, err = updater.InstallArchive(s.paths, component, tmp, r.SHA256, r.Version)
+					_ = os.Remove(tmp)
+				}
+				return err
+			})
 			s.do(func() {
 				s.state.UpdateBusy = false
 				if err != nil {

@@ -13,6 +13,7 @@ import (
 	"golang.org/x/net/ipv4"
 	"golang.org/x/net/ipv6"
 
+	"krilvox/internal/applog"
 	"krilvox/internal/profiles"
 )
 
@@ -181,8 +182,9 @@ func (s *Supervisor) probeLatencies() {
 			wg.Add(1)
 			sem <- struct{}{}
 			go func(t latencyTarget) {
-				defer wg.Done()
 				defer func() { <-sem }()
+				defer wg.Done()
+				defer applog.RecoverPanic("latency.probe")
 				ms := t.measure()
 				if t.probe != nil {
 					t.probe.finish()
@@ -233,6 +235,7 @@ func (s *Supervisor) Ping(id string) int {
 		}
 		cached := s.latencies[id]
 		go func() {
+			defer applog.RecoverPanic("latency.ping")
 			ms := t.measure()
 			if st != nil {
 				st.finish()

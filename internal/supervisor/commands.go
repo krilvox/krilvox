@@ -309,6 +309,11 @@ func (s *Supervisor) SetAutoStart(enabled bool) {
 		if err := s.store.SaveSettings(s.settings); err != nil {
 			s.log("error", "не удалось сохранить настройки: "+err.Error())
 		}
+		if enabled {
+			s.log("info", "автозапуск при входе в Windows включён")
+		} else {
+			s.log("info", "автозапуск при входе в Windows выключен")
+		}
 		s.state.AutoStartSetting = enabled
 		// Уведомление об успехе не показываем: настройка сохраняется вместе с
 		// остальными, единый тост «Настройки сохранены» показывает интерфейс.

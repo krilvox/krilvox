@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"krilvox/internal/applog"
 	"krilvox/internal/engine"
 	"krilvox/internal/model"
 	"krilvox/internal/platform"
@@ -77,7 +78,12 @@ func (s *Supervisor) launchTorTun(r *Running) {
 	s.torTunStartDone = done
 	iface := r.IfIndex
 	go func() {
-		st, err := s.buildTorTun(slot, addr, iface)
+		var st *torTunState
+		err := applog.Run("tortun.start", func() error {
+			var err error
+			st, err = s.buildTorTun(slot, addr, iface)
+			return err
+		})
 		s.torTunResults <- torTunStartResult{state: st, vpnIfIndex: iface, err: err}
 		close(done)
 	}()
@@ -250,8 +256,9 @@ func (s *Supervisor) stopTunnelWait(h *engine.Handle, wait time.Duration) {
 	}
 	done := make(chan struct{})
 	go func() {
+		defer close(done)
+		defer applog.RecoverPanic("tortun.stop")
 		_ = s.engine.StopTunnel(h)
-		close(done)
 	}()
 	select {
 	case <-done:

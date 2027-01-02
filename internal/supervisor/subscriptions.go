@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"krilvox/internal/applog"
 	"krilvox/internal/model"
 	"krilvox/internal/profiles"
 	"krilvox/internal/store"
@@ -179,7 +180,12 @@ func (s *Supervisor) startSubscriptionFetch(id, name, urlStr string) {
 	s.fetchingSubs[id] = true
 	s.refreshView()
 	go func() {
-		body, err := s.fetchSubscriptionBody(urlStr)
+		var body string
+		err := applog.Run("subscription.fetch", func() error {
+			var err error
+			body, err = s.fetchSubscriptionBody(urlStr)
+			return err
+		})
 		s.do(func() { s.finishSubscriptionFetch(id, name, urlStr, body, err) })
 	}()
 }

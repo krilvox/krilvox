@@ -128,7 +128,7 @@ CI (`.github/workflows/release.yml`): tests on every push/PR; on a `v*` tag (or 
 | `engines\<component>\` | engine assets and `VERSION` |
 | `service\<hash>\` | tunnel service host copy (`Krilvox.exe`, `wintun.dll`) |
 | `state\killswitch.json` | saved kill-switch state for recovery |
-| `logs\` | `krilvox.log`, `tunnel-<name>.log`, `tor.log`, `hang.txt` |
+| `logs\` | `krilvox.log` (+ copy in `%LOCALAPPDATA%\Krilvox\logs`), `crash.log`, `tunnel-<name>.log`, `tor.log`, `hang.txt` |
 | `settings.json` | settings (kill switch, selected profile, language, theme, accent, Tor toggle) |
 
 No telemetry is collected. Krilvox only contacts the addresses you configure (VPN servers, subscriptions, update manifest) and Tor directory/relay nodes. GeoIP flags are resolved locally from an embedded table.
