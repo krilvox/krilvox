@@ -6,16 +6,22 @@ import (
 	"encoding/json"
 	"fmt"
 	"io/fs"
+	"log"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
+	"runtime/debug"
 	"strings"
 	"sync/atomic"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
 
+	"krilvox/internal/applog"
 	"krilvox/internal/embedded"
 	"krilvox/internal/model"
+	"krilvox/internal/platform"
 	"krilvox/internal/profiles"
 	"krilvox/internal/store"
 	"krilvox/internal/supervisor"
@@ -76,9 +82,15 @@ func (t *KVService) WindowToggleMaximise() {
 	}
 }
 func (t *KVService) WindowClose() {
+	applog.Info("окно: скрываю в трей (кнопка окна)")
 	if t.win != nil {
 		t.win.Hide()
 	}
+}
+
+// LogUIError пишет ошибку JavaScript из интерфейса в общий журнал.
+func (t *KVService) LogUIError(kind, message, source, stack string) {
+	applog.Error("UI-ошибка [%s]: %s (%s)\n%s", kind, message, source, stack)
 }
 func (t *KVService) OpenReleasePage(url string) {
 	if !strings.HasPrefix(url, "https://github.com/krilvox/krilvox/") {
@@ -180,9 +192,63 @@ func main() {
 		fmt.Println(`{"ok":true,"engine":"go-amneziawg","ui":"wails-v3"}`)
 		return
 	}
+	code := runApp(args)
+	if code != 0 {
+		applog.Write("ERROR", fmt.Sprintf("процесс завершён с кодом %d", code))
+	}
+	applog.Close()
+	if code != 0 {
+		os.Exit(code)
+	}
+}
+
+func userLogDir() string {
+	if cache, err := os.UserCacheDir(); err == nil && cache != "" {
+		return filepath.Join(cache, "Krilvox", "logs")
+	}
+	return ""
+}
+
+// initLogging открывает основной журнал и пользовательскую копию, включает
+// запись необработанных паник в crash.log. Возвращает каталог копии.
+func initLogging(paths store.AppPaths) (primary, mirror, crash string) {
+	primary = filepath.Join(paths.LogsDir(), "krilvox.log")
+	var logs []string
+	logs = append(logs, primary)
+	if dir := userLogDir(); dir != "" && filepath.Clean(dir) != filepath.Clean(paths.LogsDir()) {
+		mirror = filepath.Join(dir, "krilvox.log")
+		logs = append(logs, mirror)
+		crash = filepath.Join(dir, "crash.log")
+	} else {
+		crash = filepath.Join(paths.LogsDir(), "crash.log")
+	}
+	if err := applog.Init(logs...); err != nil {
+		fmt.Fprintln(os.Stderr, "Krilvox: журнал недоступен:", err)
+	}
+	log.SetFlags(0)
+	log.SetOutput(applog.Writer("std"))
+	if err := applog.EnableCrashOutput(crash); err != nil {
+		applog.Warn("не удалось включить запись аварийного вывода: %v", err)
+	}
+	return primary, mirror, crash
+}
+
+func runApp(args []string) (code int) {
+	defer func() {
+		if r := recover(); r != nil {
+			applog.Error("ПАНИКА в main: %v\n%s", r, debug.Stack())
+			code = 1
+		}
+	}()
 	paths := store.Discover()
+	primaryLog, mirrorLog, crashLog := initLogging(paths)
+	exe, _ := os.Executable()
+	applog.Info("===== Krilvox %s: старт (pid %d, %s/%s, права администратора=%v) =====",
+		model.AppVersion, os.Getpid(), runtime.GOOS, runtime.GOARCH, platform.IsAdmin())
+	applog.Info("исполняемый файл: %s; аргументы: %q", exe, args)
+	applog.Info("данные: %s; журнал: %s; копия: %s; аварии: %s", paths.Root, primaryLog, mirrorLog, crashLog)
 	if err := embedded.Extract(paths); err != nil {
-		fmt.Fprintln(os.Stderr, "Krilvox: не удалось распаковать встроенные движки:", err)
+		applog.Error("не удалось распаковать встроенные движки: %v", err)
 	}
 	sup := supervisor.New(paths)
 	uiSettings := store.New(paths).LoadSettings()
@@ -195,8 +261,8 @@ func main() {
 
 	webFS, err := fs.Sub(frontendAssets, "frontend")
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "Krilvox:", err)
-		os.Exit(1)
+		applog.Error("интерфейс недоступен: %v", err)
+		return 1
 	}
 	svc := &KVService{sup: sup}
 	var mainWin *application.WebviewWindow
@@ -204,6 +270,8 @@ func main() {
 		Name:        "Krilvox",
 		Description: "WireGuard, AmneziaWG 3.1 и Xray в одном окне",
 		Icon:        appIcon,
+		Logger:      applog.Slog(),
+		LogLevel:    slog.LevelInfo,
 		Windows: application.WindowsOptions{
 			// Закрытие окна сворачивает приложение в трей; выход — из меню трея.
 			DisableQuitOnLastWindowClosed: true,
@@ -212,6 +280,7 @@ func main() {
 			// Второй экземпляр не должен трогать службы и адаптеры первого.
 			UniqueID: "ru.krilvox.app",
 			OnSecondInstanceLaunch: func(application.SecondInstanceData) {
+				applog.Info("запущен второй экземпляр — показываю окно")
 				if mainWin != nil {
 					mainWin.Show()
 					mainWin.Focus()
@@ -224,6 +293,18 @@ func main() {
 		Assets: application.AssetOptions{
 			Handler: application.AssetFileServerFS(webFS),
 		},
+	})
+	app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
+		applog.Info("UI: приложение запущено")
+	})
+	app.Event.OnApplicationEvent(events.Windows.APMSuspend, func(*application.ApplicationEvent) {
+		applog.Info("система: переход в сон")
+	})
+	app.Event.OnApplicationEvent(events.Windows.APMResumeSuspend, func(*application.ApplicationEvent) {
+		applog.Info("система: выход из сна")
+	})
+	app.Event.OnApplicationEvent(events.Windows.APMResumeAutomatic, func(*application.ApplicationEvent) {
+		applog.Info("система: автоматическое пробуждение")
 	})
 	svc.app = app
 	sup.OnUpdate(func(st model.BackendState) {
@@ -248,16 +329,31 @@ func main() {
 	svc.win = win
 	var quitting atomic.Bool
 	sup.SetOnQuit(func() {
+		applog.Info("самообновление: закрываю приложение для перезапуска")
 		quitting.Store(true)
 		app.Quit()
 	})
 	// Крестик окна прячет окно: туннели и супервизор продолжают работать в фоне.
 	win.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
 		if quitting.Load() {
+			applog.Info("окно: закрытие при выходе")
 			return
 		}
+		applog.Info("окно: нажато закрытие — скрываю в трей")
 		win.Hide()
 		e.Cancel()
+	})
+	win.RegisterHook(events.Common.WindowShow, func(*application.WindowEvent) {
+		applog.Info("окно: показано")
+	})
+	win.RegisterHook(events.Common.WindowHide, func(*application.WindowEvent) {
+		applog.Info("окно: скрыто")
+	})
+	win.RegisterHook(events.Common.WindowMinimise, func(*application.WindowEvent) {
+		applog.Info("окно: свёрнуто")
+	})
+	win.RegisterHook(events.Common.WindowUnMinimise, func(*application.WindowEvent) {
+		applog.Info("окно: восстановлено")
 	})
 
 	tray := app.SystemTray.New()
@@ -265,16 +361,19 @@ func main() {
 	tray.SetTooltip("Krilvox")
 	trayMenu := app.NewMenu()
 	trayMenu.Add("Открыть Krilvox").OnClick(func(*application.Context) {
+		applog.Info("трей: «Открыть Krilvox»")
 		win.Show()
 		win.Focus()
 	})
 	trayMenu.AddSeparator()
 	trayMenu.Add("Выход").OnClick(func(*application.Context) {
+		applog.Info("трей: «Выход» — завершаю приложение")
 		quitting.Store(true)
 		app.Quit()
 	})
 	tray.SetMenu(trayMenu)
 	showWindow := func() {
+		applog.Info("трей: клик по значку — показываю окно")
 		win.Show()
 		win.Focus()
 	}
@@ -283,11 +382,15 @@ func main() {
 
 	win.Show()
 	sup.StartBackground()
+	applog.Info("UI: запускаю цикл приложения")
 	if err := app.Run(); err != nil {
-		fmt.Fprintln(os.Stderr, "Krilvox:", err)
-		os.Exit(1)
+		applog.Error("UI: цикл приложения завершился с ошибкой: %v", err)
+		return 1
 	}
+	applog.Info("UI: цикл приложения завершён — останавливаю супервизор")
 	sup.Shutdown()
+	applog.Info("===== Krilvox %s: штатное завершение =====", model.AppVersion)
+	return 0
 }
 
 func hasArg(args []string, want string) bool {

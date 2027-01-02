@@ -586,6 +586,7 @@ func (s *Supervisor) replanAndApplyWith(_ bool, snapshot platform.NetSnapshot) e
 	}
 
 	var ops []platform.NetOp
+	var dnsOps []platform.NetOp
 	for _, a := range s.appliedTunnelRoutes {
 		ops = append(ops, platform.RemoveRoute(a.Prefix, a.IfIndex, a.NextHop))
 	}
@@ -612,7 +613,7 @@ func (s *Supervisor) replanAndApplyWith(_ bool, snapshot platform.NetSnapshot) e
 	}
 	dnsServers := s.systemDNSForPrimary(primary, &newPlan)
 	if s.appliedDNSIf != 0 && s.appliedDNSIf != newDNSIf {
-		ops = append(ops, platform.ResetDNSOp(s.appliedDNSIf))
+		dnsOps = append(dnsOps, platform.ResetDNSOp(s.appliedDNSIf))
 	}
 	if newDNSIf != 0 {
 		var v4, v6 []string
@@ -626,7 +627,7 @@ func (s *Supervisor) replanAndApplyWith(_ bool, snapshot platform.NetSnapshot) e
 			}
 		}
 		if len(v4) > 0 || len(v6) > 0 {
-			ops = append(ops, platform.SetDNSOp(newDNSIf, v4, v6))
+			dnsOps = append(dnsOps, platform.SetDNSOp(newDNSIf, v4, v6))
 		}
 	}
 	// Kill switch: удаление/восстановление физических default-маршрутов.
@@ -685,6 +686,11 @@ func (s *Supervisor) replanAndApplyWith(_ bool, snapshot platform.NetSnapshot) e
 	if len(ops) > 0 {
 		if err := platform.RunNetOps(ops); err != nil {
 			return err
+		}
+	}
+	if len(dnsOps) > 0 {
+		if err := platform.RunNetOps(dnsOps); err != nil {
+			s.log("warn", "DNS: "+err.Error())
 		}
 	}
 	applied := make([]appliedRoute, 0, len(desiredRoutes))
@@ -820,13 +826,32 @@ func (s *Supervisor) healthTick() {
 	// маршруты: так трафик Tor не утечёт в физическую сеть.
 	s.syncTor()
 	if a, missing := s.missingTunnelRoute(snap); missing {
-		s.log("warn", fmt.Sprintf("маршрут %s пропал из таблицы маршрутизации — восстанавливаю", a.Prefix))
-		if err := s.replanAndApplyWith(false, snap); err != nil {
-			s.log("error", fmt.Sprintf("восстановление маршрутов: %v", err))
-		} else {
-			s.syncTor()
-			s.refreshView()
+		// Восстановление пробуем с нарастающей паузой, а не каждый тик:
+		// если маршрут не удаётся вернуть (интерфейс исчез, ошибка API),
+		// это не должно превращаться в бесконечный цикл с нагрузкой.
+		if !time.Now().Before(s.routeRecoverAt) {
+			s.log("warn", fmt.Sprintf("маршрут %s пропал из таблицы маршрутизации — восстанавливаю", a.Prefix))
+			if err := s.replanAndApplyWith(false, snap); err != nil {
+				if s.routeRecoverBackoff <= 0 {
+					s.routeRecoverBackoff = 15 * time.Second
+				} else {
+					s.routeRecoverBackoff *= 2
+					if s.routeRecoverBackoff > 2*time.Minute {
+						s.routeRecoverBackoff = 2 * time.Minute
+					}
+				}
+				s.routeRecoverAt = time.Now().Add(s.routeRecoverBackoff)
+				s.log("error", fmt.Sprintf("восстановление маршрутов: %v", err))
+			} else {
+				s.routeRecoverBackoff = 0
+				s.routeRecoverAt = time.Time{}
+				s.syncTor()
+				s.refreshView()
+			}
 		}
+	} else if !s.routeRecoverAt.IsZero() {
+		s.routeRecoverBackoff = 0
+		s.routeRecoverAt = time.Time{}
 	}
 	changed := false
 	ids := make([]string, 0, len(s.running))

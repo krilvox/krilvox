@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"krilvox/internal/applog"
 	"krilvox/internal/model"
 	"krilvox/internal/updater"
 )
@@ -26,7 +27,12 @@ func (s *Supervisor) checkAppUpdate(silent bool) {
 			s.publish()
 		}
 		go func() {
-			rel, err := updater.FetchLatestAppRelease()
+			var rel *updater.AppRelease
+			err := applog.Run("appupdate.check", func() error {
+				var err error
+				rel, err = updater.FetchLatestAppRelease()
+				return err
+			})
 			s.do(func() { s.finishAppUpdate(rel, err, silent) })
 		}()
 	})
@@ -94,7 +100,7 @@ func (s *Supervisor) InstallAppUpdate() {
 		s.state.AppUpdateStatus = "Загрузка обновления…"
 		rel := s.latestRelease
 		s.publish()
-		go s.downloadAndInstallApp(rel)
+		applog.Go("appupdate.download", func() { s.downloadAndInstallApp(rel) })
 	})
 }
 

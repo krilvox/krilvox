@@ -128,7 +128,7 @@ CI (`.github/workflows/release.yml`): тесты на каждый push/PR; по
 | `engines\<component>\` | ассеты движков и `VERSION` |
 | `service\<hash>\` | копия хоста службы туннеля (`Krilvox.exe`, `wintun.dll`) |
 | `state\killswitch.json` | сохранённое состояние kill switch для восстановления |
-| `logs\` | `krilvox.log`, `tunnel-<name>.log`, `tor.log`, `hang.txt` |
+| `logs\` | `krilvox.log` (+ копия в `%LOCALAPPDATA%\Krilvox\logs`), `crash.log`, `tunnel-<name>.log`, `tor.log`, `hang.txt` |
 | `settings.json` | настройки (kill switch, выбранный профиль, язык, тема, акцент, тумблер Tor) |
 
 Телеметрия не собирается. Krilvox обращается только к твоим адресам (VPN-серверы, подписки, манифест обновлений) и узлам сети Tor. Флаги GeoIP определяются локально по встроенной таблице.

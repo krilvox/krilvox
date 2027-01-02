@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"krilvox/internal/applog"
 	"krilvox/internal/model"
 )
 
@@ -22,7 +23,7 @@ func (s *Supervisor) RunSpeedTest() {
 		}
 		s.state.SpeedTest = model.SpeedTestView{Running: true, Stage: "ping"}
 		s.publish()
-		go s.runSpeedTest()
+		applog.Go("speedtest", s.runSpeedTest)
 	})
 }
 
@@ -41,7 +42,7 @@ func (s *Supervisor) runSpeedTest() {
 			v.Stage = "error"
 			v.Error = err.Error()
 		})
-		s.log("warn", "speedtest: "+err.Error())
+		s.logLater("warn", "speedtest: "+err.Error())
 	}
 
 	// 1. Задержка: несколько коротких запросов к серверу теста.
@@ -160,7 +161,7 @@ func (s *Supervisor) runSpeedTest() {
 		v.Stage = "done"
 		v.Error = ""
 	})
-	s.log("info", fmt.Sprintf("speedtest: ping %d мс, загрузка %.1f Мбит/с, отдача %.1f Мбит/с", pingMs, downMbps, upMbps))
+	s.logLater("info", fmt.Sprintf("speedtest: ping %d мс, загрузка %.1f Мбит/с, отдача %.1f Мбит/с", pingMs, downMbps, upMbps))
 }
 
 type progressReader struct {

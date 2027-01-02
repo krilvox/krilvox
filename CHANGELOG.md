@@ -1,5 +1,35 @@
 # Changelog · История изменений
 
+## 1.0.1 — 2026-01-02
+
+### English
+
+- Detailed diagnostics: logs are written to `ProgramData\Krilvox\logs\krilvox.log`
+  and mirrored to `%LOCALAPPDATA%\Krilvox\logs\krilvox.log` with size-based
+  rotation; unhandled panics and fatal runtime errors are saved to `crash.log`.
+- Logged: app startup/shutdown, UI window and tray actions, sleep/resume,
+  UI script errors, background task panics, PowerShell timeouts, supervisor
+  watchdog state and periodic memory/task counters.
+- Startup at Windows sign-in is now a Task Scheduler task with highest
+  privileges, so it works with the Administrator manifest; the legacy Run key
+  value is removed.
+- Route recovery backs off exponentially instead of looping every 2 seconds.
+
+### Русский
+
+- Подробная диагностика: журнал пишется в `ProgramData\Krilvox\logs\krilvox.log`
+  и дублируется в `%LOCALAPPDATA%\Krilvox\logs\krilvox.log` с ротацией по
+  размеру; необработанные паники и фатальные ошибки среды выполнения
+  сохраняются в `crash.log`.
+- В журнал попадают: запуск и завершение приложения, действия с окном и треем,
+  сон/пробуждение системы, ошибки скриптов интерфейса, паники фоновых задач,
+  тайм-ауты PowerShell, состояние watchdog супервизора и периодические
+  счётчики памяти/задач.
+- Автозапуск при входе в Windows теперь создаётся задачей планировщика с
+  наивысшими правами, поэтому работает при манифесте администратора; старая
+  запись в реестре Run удаляется.
+- Восстановление маршрутов использует нарастающую паузу вместо цикла каждые 2 с.
+
 ## 1.0.0 — 2026-12-31
 
 First public release. · Первый публичный релиз.

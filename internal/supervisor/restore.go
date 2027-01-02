@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"krilvox/internal/applog"
 	"krilvox/internal/platform"
 	"krilvox/internal/profiles"
 	"krilvox/internal/store"
@@ -78,7 +79,12 @@ func (s *Supervisor) startRestoreBatch(jobs []*profiles.Loaded) {
 	for _, job := range ready {
 		s.restoreBatchProfiles[job.p.Meta.ID] = job.p
 		go func(job restoreStartJob) {
-			r, err := s.startRestoreWG(job.p, job.endpoints)
+			var r *Running
+			err := applog.Run("restore.start", func() error {
+				var err error
+				r, err = s.startRestoreWG(job.p, job.endpoints)
+				return err
+			})
 			s.restoreResults <- restoreStartResult{id: job.p.Meta.ID, running: r, err: err}
 		}(job)
 	}
@@ -218,7 +224,12 @@ func (s *Supervisor) finishRestoreStart() {
 		p := profs[id]
 		tunnelName := s.running[id].TunnelName
 		go func(id string, p *profiles.Loaded, tunnelName string) {
-			ms, err := s.verifyWGHandshakeResult(p, tunnelName)
+			var ms int
+			err := applog.Run("restore.verify", func() error {
+				var err error
+				ms, err = s.verifyWGHandshakeResult(p, tunnelName)
+				return err
+			})
 			s.restoreVerifyResults <- restoreVerifyResult{id: id, ms: ms, err: err}
 		}(id, p, tunnelName)
 	}

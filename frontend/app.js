@@ -2262,6 +2262,42 @@ window.addEventListener("wheel", (ev) => {
   if ((ev.deltaY < 0 && atTop) || (ev.deltaY > 0 && atBottom)) ev.preventDefault();
 }, { passive: false });
 
+/* ---------- Отчёт об ошибках интерфейса в журнал ---------- */
+
+const uiErrSeen = new Map();
+let uiErrWindow = 0;
+let uiErrCount = 0;
+
+function reportUIError(kind, err, source) {
+  try {
+    if (!window.wails) return;
+    const now = Date.now();
+    if (now - uiErrWindow > 60000) { uiErrWindow = now; uiErrCount = 0; }
+    if (uiErrCount >= 30) return;
+    let message = "unknown";
+    let stack = "";
+    if (err && typeof err === "object") {
+      message = String(err.message || (err.reason && err.reason.message) || err.reason || err);
+      if (err.stack) stack = String(err.stack);
+    } else if (err != null) {
+      message = String(err);
+    }
+    const key = kind + "|" + message;
+    if (now - (uiErrSeen.get(key) || 0) < 5000) return;
+    uiErrSeen.set(key, now);
+    uiErrCount++;
+    const p = call("LogUIError", kind, message.slice(0, 2000), String(source || "").slice(0, 500), stack.slice(0, 8000));
+    if (p && typeof p.catch === "function") p.catch(() => {});
+  } catch (e) { /* журнал недоступен */ }
+}
+
+window.addEventListener("error", (ev) => {
+  reportUIError("error", ev.error || { message: ev.message }, `${ev.filename || ""}:${ev.lineno || 0}:${ev.colno || 0}`);
+});
+window.addEventListener("unhandledrejection", (ev) => {
+  reportUIError("unhandledrejection", ev.reason, location.href);
+});
+
 /* ---------- Старт ---------- */
 
 function start() {

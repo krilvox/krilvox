@@ -15,6 +15,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"krilvox/internal/applog"
 	"krilvox/internal/engine"
 	"krilvox/internal/geoip"
 	"krilvox/internal/model"
@@ -115,6 +116,9 @@ type Supervisor struct {
 
 	lastSnapshot   platform.NetSnapshot
 	snapshotLoaded bool
+
+	routeRecoverAt      time.Time
+	routeRecoverBackoff time.Duration
 
 	logs     []model.LogEntry
 	logSeq   uint64
@@ -231,13 +235,9 @@ func (s *Supervisor) log(level, text string) {
 		s.logs = s.logs[len(s.logs)-2000:]
 	}
 	s.state.Logs = append([]model.LogEntry(nil), s.logs...)
-	// дублируем в файл журнала
-	line := fmt.Sprintf("%s %s %s\n", entry.Time, strings.ToUpper(level), text)
-	f, err := os.OpenFile(s.paths.LogsDir()+"/krilvox.log", os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
-	if err == nil {
-		_, _ = f.WriteString(line)
-		_ = f.Close()
-	}
+	// Дублируем в файлы журнала (основной и пользовательскую копию),
+	// запись потокобезопасна и не блокирует цикл супервизора.
+	applog.Write(level, text)
 }
 
 func (s *Supervisor) toast(kind, text string) {
@@ -345,6 +345,9 @@ func (s *Supervisor) StartBackground() {
 	s.state.Wsl = platform.ProbeWSL()
 	s.updateWslHostIP()
 	if platform.IsSupported() {
+		// Синхронизируем автозапуск при каждом старте: так старая запись в
+		// реестре заменяется задачей планировщика, а при выключенной
+		// настройке лишние записи удаляются.
 		if err := platform.SetAutoStart(s.settings.AutoStart); err != nil {
 			s.log("warn", "автозапуск: "+err.Error())
 		}
@@ -445,6 +448,12 @@ func (s *Supervisor) xrayStatus() string {
 	return "встроенный"
 }
 
+// logLater пишет запись в журнал через цикл супервизора — безопасно
+// вызывать из фоновых горутин (сам s.log меняет состояние только в цикле).
+func (s *Supervisor) logLater(level, text string) {
+	s.do(func() { s.log(level, text) })
+}
+
 // Shutdown останавливает все туннели и восстанавливает сеть.
 func (s *Supervisor) Shutdown() {
 	select {
@@ -452,8 +461,10 @@ func (s *Supervisor) Shutdown() {
 		return
 	default:
 	}
+	applog.Info("supervisor: остановка — начинаю снятие туннелей и маршрутов")
 	close(s.stopCh)
 	<-s.doneCh
+	applog.Info("supervisor: остановка завершена")
 }
 
 func (s *Supervisor) shutdownInternal() {
@@ -497,13 +508,14 @@ func (s *Supervisor) restoreKillSwitchOnExit() {
 
 func (s *Supervisor) loop() {
 	defer close(s.doneCh)
+	applog.Info("supervisor: цикл запущен")
 	// Убираем службы/адаптеры/процессы, оставшиеся от прошлого запуска или сбоя.
 	if platform.IsSupported() {
 		s.engine.CleanupOrphans()
 	}
 	ticker := time.NewTicker(700 * time.Millisecond)
 	defer ticker.Stop()
-	go s.watchdog()
+	applog.Go("watchdog", s.watchdog)
 	for {
 		s.loopBeat.Store(time.Now().UnixNano())
 		select {
@@ -552,16 +564,27 @@ func (s *Supervisor) loop() {
 }
 
 // watchdog следит за циклом супервизора: если он не сделал ни одной итерации
-// дольше 45 секунд, сохраняет дамп всех горутин Go в файлы hang.txt (в logs,
+// дольше 45 секунд, сохраняет дамп всех горутин в файлы hang.txt (в logs,
 // temp и C:\Users\Public\krilvox-hang.txt), чтобы найти место зависания.
+// Раз в 5 минут пишет в журнал число горутин и объём памяти.
 func (s *Supervisor) watchdog() {
 	t := time.NewTicker(10 * time.Second)
 	defer t.Stop()
+	started := time.Now()
+	lastStats := time.Now()
 	for {
 		select {
 		case <-s.stopCh:
 			return
 		case <-t.C:
+		}
+		if time.Since(lastStats) >= 5*time.Minute {
+			lastStats = time.Now()
+			var ms runtime.MemStats
+			runtime.ReadMemStats(&ms)
+			applog.Info("supervisor: uptime=%s задач=%d heap=%.1fMB sys=%.1fMB gc=%d",
+				time.Since(started).Round(time.Second), runtime.NumGoroutine(),
+				float64(ms.HeapAlloc)/(1<<20), float64(ms.Sys)/(1<<20), ms.NumGC)
 		}
 		beat := s.loopBeat.Load()
 		if beat == 0 {
@@ -602,6 +625,8 @@ func (s *Supervisor) dumpHang(stuck time.Duration) {
 	if pub := os.Getenv("PUBLIC"); pub != "" {
 		_ = os.WriteFile(filepath.Join(pub, "krilvox-hang.txt"), data, 0o644)
 	}
+	applog.Warn("watchdog: цикл супервизора молчит %s — дамп горутин записан (busy=%q, torEnabled=%v)",
+		stuck.Round(time.Second), st.Busy, st.TorEnabled)
 }
 
 func (s *Supervisor) do(fn func()) {

@@ -8,10 +8,12 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"net"
 	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"syscall"
 	"time"
@@ -22,6 +24,7 @@ import (
 
 	"github.com/amnezia-vpn/amneziawg-windows/v3/tunnel/winipcfg"
 
+	"krilvox/internal/applog"
 	"krilvox/internal/model"
 )
 
@@ -149,7 +152,35 @@ func Snapshot() (NetSnapshot, error) {
 	return snap, nil
 }
 
+// runPS выполняет сценарий PowerShell с жёстким ограничением по времени.
+// Сам запуск идёт в отдельной горутине: даже если дочерний процесс не
+// завершится после отмены контекста, цикл супервизора не заблокируется.
 func runPS(script string) (string, error) {
+	type psResult struct {
+		out string
+		err error
+	}
+	ch := make(chan psResult, 1)
+	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				applog.Error("ПАНИКА в platform.runPS: %v\n%s", r, debug.Stack())
+				ch <- psResult{err: fmt.Errorf("внутренняя ошибка запуска PowerShell: %v", r)}
+			}
+		}()
+		out, err := runPSCommand(script)
+		ch <- psResult{out: out, err: err}
+	}()
+	select {
+	case r := <-ch:
+		return r.out, r.err
+	case <-time.After(45 * time.Second):
+		applog.Warn("platform: PowerShell не ответил за 45 с — сценарий прерван")
+		return "", fmt.Errorf("PowerShell не ответил за 45 с")
+	}
+}
+
+func runPSCommand(script string) (string, error) {
 	wrapped := "$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'; " +
 		"[Console]::OutputEncoding=[System.Text.UTF8Encoding]::new($false); " + script
 	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
@@ -179,7 +210,8 @@ func runPS(script string) (string, error) {
 
 func psQuote(s string) string { return strings.ReplaceAll(s, "'", "''") }
 
-// RunNetOps выполняет пакет сетевых операций одной командой PowerShell.
+// RunNetOps применяет пакет сетевых операций напрямую через Win32 API
+// (winipcfg), без запуска PowerShell.
 func RunNetOps(ops []NetOp) error {
 	if len(ops) == 0 {
 		return nil
@@ -187,7 +219,6 @@ func RunNetOps(ops []NetOp) error {
 	if !IsAdmin() {
 		return errors.New("нужны права администратора")
 	}
-	var lines []string
 	for _, op := range ops {
 		switch op.Kind {
 		case OpRemoveRoute:
@@ -207,23 +238,52 @@ func RunNetOps(ops []NetOp) error {
 				return err
 			}
 		case OpSetDNS:
-			var servers []string
-			for _, s := range append(append([]string{}, op.V4...), op.V6...) {
-				servers = append(servers, "'"+psQuote(s)+"'")
+			if err := setDNSNative(op.IfIndex, op.V4, op.V6); err != nil {
+				return fmt.Errorf("DNS интерфейса %d: %w", op.IfIndex, err)
 			}
-			lines = append(lines, fmt.Sprintf(
-				"try { Set-DnsClientServerAddress -InterfaceIndex %d -ServerAddresses @(%s) -ErrorAction Stop | Out-Null } catch { throw 'DNS интерфейса %d: ' + $_.Exception.Message }",
-				op.IfIndex, strings.Join(servers, ","), op.IfIndex))
 		case OpResetDNS:
-			lines = append(lines, fmt.Sprintf(
-				"try { Set-DnsClientServerAddress -InterfaceIndex %d -ResetServerAddresses -ErrorAction Stop | Out-Null } catch { }", op.IfIndex))
+			resetDNSNative(op.IfIndex)
 		}
 	}
-	if len(lines) == 0 {
-		return nil
+	return nil
+}
+
+func parseIPList(list []string) []net.IP {
+	out := make([]net.IP, 0, len(list))
+	for _, s := range list {
+		if addr, err := netip.ParseAddr(strings.TrimSpace(s)); err == nil {
+			out = append(out, net.IP(addr.Unmap().AsSlice()))
+		}
 	}
-	_, err := runPS(strings.Join(lines, "\n"))
-	return err
+	return out
+}
+
+func setDNSNative(ifIndex uint32, v4, v6 []string) error {
+	luid, err := winipcfg.LUIDFromIndex(ifIndex)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	if ips := parseIPList(v4); len(ips) > 0 {
+		if err := luid.SetDNS(winipcfg.AddressFamily(windows.AF_INET), ips, nil); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	if ips := parseIPList(v6); len(ips) > 0 {
+		if err := luid.SetDNS(winipcfg.AddressFamily(windows.AF_INET6), ips, nil); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func resetDNSNative(ifIndex uint32) {
+	luid, err := winipcfg.LUIDFromIndex(ifIndex)
+	if err != nil {
+		return
+	}
+	_ = luid.FlushDNS(winipcfg.AddressFamily(windows.AF_INET))
+	_ = luid.FlushDNS(winipcfg.AddressFamily(windows.AF_INET6))
 }
 
 func KillSwitchRemoveRules() error {
@@ -401,6 +461,15 @@ func hiddenOutput(name string, args ...string) ([]byte, error) {
 	return cmd.Output()
 }
 
+// hiddenCombined запускает консольную утилиту без окна и возвращает её вывод
+// вместе с ошибкой (нужен для schtasks и подобных служебных команд).
+func hiddenCombined(name string, args ...string) (string, error) {
+	cmd := exec.Command(name, args...)
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+	out, err := cmd.CombinedOutput()
+	return strings.TrimSpace(string(out)), err
+}
+
 // RemoveTunnelAdapters удаляет оставшиеся сетевые интерфейсы Krilvox (kr-*, krx*),
 // а также адаптеры прежнего имени TunnelDeck (td-*, tdx*).
 func RemoveTunnelAdapters() error {
@@ -422,19 +491,28 @@ func KillOrphanXray(dir string) {
 	_, _ = runPS(script)
 }
 
-const autoStartValueName = "Krilvox"
+const (
+	autoStartValueName = "Krilvox"
+	autoStartTaskName  = "Krilvox"
+)
 
-// SetAutoStart пишет/удаляет значение в HKCU\Software\Microsoft\Windows\CurrentVersion\Run.
+// SetAutoStart включает или выключает автозапуск Krilvox при входе в Windows.
+//
+// Приложению нужны права администратора (манифест requireAdministrator), а
+// Windows при входе в систему пропускает такие записи в HKCU\...\Run без
+// запроса UAC — поэтому автозапуск делается задачей планировщика «При входе
+// в систему» с наивысшими правами. Старая запись в Run удаляется.
 func SetAutoStart(enabled bool) error {
-	key, _, err := registry.CreateKey(registry.CURRENT_USER, `Software\Microsoft\Windows\CurrentVersion\Run`, registry.SET_VALUE|registry.QUERY_VALUE)
-	if err != nil {
-		return err
-	}
-	defer key.Close()
-	if !enabled {
-		if err := key.DeleteValue(autoStartValueName); err != nil && !errors.Is(err, registry.ErrNotExist) {
-			return err
+	// Убираем запись прежних версий из HKCU\...\Run.
+	if key, _, err := registry.CreateKey(registry.CURRENT_USER, `Software\Microsoft\Windows\CurrentVersion\Run`, registry.SET_VALUE|registry.QUERY_VALUE); err == nil {
+		if delErr := key.DeleteValue(autoStartValueName); delErr != nil && !errors.Is(delErr, registry.ErrNotExist) {
+			key.Close()
+			return delErr
 		}
+		key.Close()
+	}
+	if !enabled {
+		_, _ = hiddenCombined("schtasks.exe", "/Delete", "/TN", autoStartTaskName, "/F")
 		return nil
 	}
 	exe, err := os.Executable()
@@ -444,5 +522,13 @@ func SetAutoStart(enabled bool) error {
 	if resolved, err := filepath.EvalSymlinks(exe); err == nil {
 		exe = resolved
 	}
-	return key.SetStringValue(autoStartValueName, `"`+exe+`"`)
+	out, err := hiddenCombined("schtasks.exe", "/Create", "/TN", autoStartTaskName,
+		"/TR", `"`+exe+`"`, "/SC", "ONLOGON", "/RL", "HIGHEST", "/F")
+	if err != nil {
+		if out != "" {
+			return fmt.Errorf("не удалось создать задачу автозапуска: %v (%s)", err, out)
+		}
+		return fmt.Errorf("не удалось создать задачу автозапуска: %v", err)
+	}
+	return nil
 }
